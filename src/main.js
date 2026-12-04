@@ -626,7 +626,12 @@ async function checkUpdate(manual) {
     $("updVer").textContent = u.version;
     $("updateBar").classList.remove("hidden");
     if (manual) $("settings").close();
-  } catch (e) { if (manual) toast("Couldn't check for updates. " + e, true); }
+  } catch (e) {
+    if (!manual) return;
+    // No published release yet (or GitHub has none for this platform) looks like a missing file.
+    if (/valid release JSON|404|not found/i.test(String(e))) toast("You're on the latest version.");
+    else toast("Couldn't reach the update server. Check your connection and try again.", true);
+  }
 }
 $("updLater").onclick = () => $("updateBar").classList.add("hidden");
 $("updNow").onclick = async () => {

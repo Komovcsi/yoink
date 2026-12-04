@@ -10,6 +10,10 @@ use tokio::process::Command;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+/// Folders holding the tools bundled with the macOS app (see prepare_bundled_tools).
+#[cfg(target_os = "macos")]
+static BUNDLED_DIRS: std::sync::OnceLock<Vec<std::path::PathBuf>> = std::sync::OnceLock::new();
+
 /// Running downloads: job id -> OS process id (used to cancel).
 #[derive(Default)]
 struct Jobs(Mutex<HashMap<u32, u32>>);
@@ -40,11 +44,20 @@ fn bin(path: &Option<String>, default: &str) -> String {
                 }
             }
             // Apps started from Finder get a minimal PATH without Homebrew.
+            // A tool the user installed wins; otherwise use the copy bundled with the app.
             #[cfg(target_os = "macos")]
-            for dir in ["/opt/homebrew/bin", "/usr/local/bin"] {
-                let p = std::path::Path::new(dir).join(default);
-                if p.exists() {
-                    return p.to_string_lossy().to_string();
+            {
+                for dir in ["/opt/homebrew/bin", "/usr/local/bin"] {
+                    let p = std::path::Path::new(dir).join(default);
+                    if p.exists() {
+                        return p.to_string_lossy().to_string();
+                    }
+                }
+                for dir in BUNDLED_DIRS.get().into_iter().flatten() {
+                    let p = dir.join(default);
+                    if p.exists() {
+                        return p.to_string_lossy().to_string();
+                    }
                 }
             }
             default.to_string()
@@ -358,8 +371,41 @@ fn default_dir(app: AppHandle) -> String {
         .unwrap_or_default()
 }
 
+/// The macOS app ships yt-dlp, ffmpeg and ffprobe in Resources/resources/mac.
+/// ffmpeg and ffprobe run from there. yt-dlp is copied to the app's data folder so
+/// `yt-dlp -U` can update it without touching the signed app bundle.
+#[cfg(target_os = "macos")]
+fn prepare_bundled_tools(app: &AppHandle) {
+    use std::os::unix::fs::PermissionsExt;
+    let Ok(res) = app.path().resource_dir() else { return };
+    let src = res.join("resources").join("mac");
+    if !src.exists() {
+        return;
+    }
+    // Files copied out of a downloaded .dmg carry the quarantine flag, which can block them from running.
+    let _ = std::process::Command::new("xattr").args(["-dr", "com.apple.quarantine"]).arg(&src).status();
+    let mut dirs = Vec::new();
+    if let Ok(data) = app.path().app_data_dir() {
+        let bin = data.join("bin");
+        let from = src.join("yt-dlp");
+        let to = bin.join("yt-dlp");
+        if from.exists() && !to.exists() && std::fs::create_dir_all(&bin).is_ok() && std::fs::copy(&from, &to).is_ok() {
+            let _ = std::fs::set_permissions(&to, std::fs::Permissions::from_mode(0o755));
+            let _ = std::process::Command::new("xattr").args(["-d", "com.apple.quarantine"]).arg(&to).status();
+        }
+        dirs.push(bin);
+    }
+    dirs.push(src);
+    let _ = BUNDLED_DIRS.set(dirs);
+}
+
 fn main() {
     tauri::Builder::default()
+        .setup(|_app| {
+            #[cfg(target_os = "macos")]
+            prepare_bundled_tools(_app.handle());
+            Ok(())
+        })
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
