@@ -1,0 +1,15 @@
+{
+  "name": "yoink",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "dev": "tauri dev",
+    "build": "tauri build"
+  },
+  "devDependencies": {
+    "@fluentui/svg-icons": "^1.1.347",
+    "@tauri-apps/cli": "^2"
+  },
+  "license": "MIT",
+  "description": "Grab any part of any video"
+}

@@ -1,0 +1,10 @@
+node_modules/
+src-tauri/target/
+src-tauri/gen/
+release/
+*.exe
+*.pdb
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

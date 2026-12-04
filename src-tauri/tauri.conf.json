@@ -1,0 +1,58 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Yoink",
+  "version": "0.1.0",
+  "identifier": "app.yoink.desktop",
+  "build": {
+    "frontendDist": "../src"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Yoink",
+        "width": 1320,
+        "height": 900,
+        "minWidth": 940,
+        "minHeight": 640,
+        "transparent": true,
+        "windowEffects": {
+          "effects": [
+            "mica"
+          ]
+        },
+        "dragDropEnabled": false
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "nsis"
+    ],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ],
+    "publisher": "Yoink",
+    "shortDescription": "Download and cut videos with yt-dlp",
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDZFMzI4QTZCOTUxNjZGNDEKUldSQmJ4YVZhNG95YnNNK3RnZU4vZ0FMeUpNczFrQzVSUmI5U0puWGVXSjFoRytKdnlpcERMY0gK",
+      "endpoints": [
+        "https://github.com/Komovcsi/yoink/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
+  }
+}

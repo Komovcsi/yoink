@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Yoink</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><img src="logo.svg" alt="" />Yoink</div>
+    <form id="urlForm" class="urlbar">
+      <i data-i="link" aria-hidden="true"></i>
+      <input id="url" type="text" placeholder="Paste a link from YouTube or any other site" autocomplete="off" spellcheck="false" />
+      <button id="fetchBtn" class="accent" type="submit">Load</button>
+    </form>
+    <button id="settingsBtn" class="subtle icon" title="Settings"><i data-i="settings"></i></button>
+  </header>
+
+  <main class="layout">
+    <section class="stage">
+      <div id="empty" class="empty">
+        <img src="logo.svg" alt="" class="empty-mark" />
+        <h1>Paste a link to get started</h1>
+        <p class="muted">Press <kbd>Ctrl</kbd> <kbd>V</kbd> anywhere or drop a link on the window. If the link has a timestamp, the start time is filled in for you.</p>
+        <div id="toolsMissing" class="infobar setup hidden">
+          <span id="toolsMsg">Yoink needs yt-dlp and ffmpeg to download and cut videos.</span>
+          <button id="installTools" class="accent"><i data-i="download"></i>Install them</button>
+        </div>
+      </div>
+
+      <div id="videoPane" class="hidden">
+        <div class="meta">
+          <div class="meta-text">
+            <h1 id="title">—</h1>
+            <div id="sub" class="muted"></div>
+          </div>
+          <span id="liveBadge" class="badge hidden"></span>
+        </div>
+
+        <div class="player-wrap"><div id="player"></div><img id="thumb" class="hidden" alt="" /></div>
+
+        <div class="timeline" id="timeline" title="Click to seek. Drag the handles to change start and end.">
+          <div class="tl-track"></div>
+          <div class="tl-range" id="tlRange"></div>
+          <div class="tl-handle" id="tlStart"></div>
+          <div class="tl-handle end" id="tlEnd"></div>
+          <div class="tl-head" id="tlHead"></div>
+        </div>
+        <div class="tl-labels"><span>0:00</span><span id="nowLabel" class="mono">now 0:00</span><span id="durLabel">—</span></div>
+
+        <div class="transport">
+          <button class="subtle" data-seek="-10" title="Back 10 s"><i data-i="prev"></i>10</button>
+          <button class="subtle" data-seek="-1" title="Back 1 s"><i data-i="left"></i>1</button>
+          <button id="playBtn" class="play" title="Play / pause (Space)"><i data-i="play" id="playIco"></i></button>
+          <button class="subtle" data-seek="1" title="Forward 1 s">1<i data-i="right"></i></button>
+          <button class="subtle" data-seek="10" title="Forward 10 s">10<i data-i="next"></i></button>
+        </div>
+
+        <div class="times">
+          <div class="card tbox">
+            <div class="cap">Start</div>
+            <div class="trow">
+              <input id="start" class="mono big" type="text" placeholder="0:00" />
+              <button id="setStart" title="Use the player's current time  [I]"><i data-i="record"></i>Set</button>
+            </div>
+            <div class="trow small">
+              <button class="subtle" data-adj="start" data-v="-5">−5</button><button class="subtle" data-adj="start" data-v="-1">−1</button>
+              <button class="subtle" data-adj="start" data-v="1">+1</button><button class="subtle" data-adj="start" data-v="5">+5</button>
+              <button id="goStart" class="subtle" title="Jump to start"><i data-i="jump"></i></button>
+              <span id="startSec" class="muted mono"></span>
+            </div>
+          </div>
+          <div class="card tbox">
+            <div class="cap">End <span class="muted">· empty means the end</span></div>
+            <div class="trow">
+              <input id="end" class="mono big" type="text" placeholder="end" />
+              <button id="setEnd" title="Use the player's current time  [O]"><i data-i="record"></i>Set</button>
+            </div>
+            <div class="trow small">
+              <button class="subtle" data-adj="end" data-v="-5">−5</button><button class="subtle" data-adj="end" data-v="-1">−1</button>
+              <button class="subtle" data-adj="end" data-v="1">+1</button><button class="subtle" data-adj="end" data-v="5">+5</button>
+              <button id="goEnd" class="subtle" title="Jump to end"><i data-i="jump"></i></button>
+              <span id="endSec" class="muted mono"></span>
+            </div>
+          </div>
+          <div class="card tbox clipinfo">
+            <div class="cap">Clip length</div>
+            <div id="clipLen" class="cliplen mono">whole video</div>
+            <div class="trow between">
+              <label class="toggle"><input type="checkbox" id="useSection" /><span>Only this part</span></label>
+              <button id="clearTimes" class="subtle small-btn">Clear</button>
+            </div>
+          </div>
+        </div>
+        <p class="hint muted"><kbd>Space</kbd> play · <kbd>←</kbd> <kbd>→</kbd> 1 s · <kbd>Shift</kbd> + arrows 10 s · <kbd>I</kbd> set start · <kbd>O</kbd> set end</p>
+      </div>
+    </section>
+
+    <aside class="panel">
+      <div class="panel-scroll">
+        <div class="selector" id="modeSeg">
+          <button data-mode="av"><i data-i="video"></i>Video</button>
+          <button data-mode="a"><i data-i="audio"></i>Audio</button>
+          <button data-mode="v"><i data-i="mute"></i>No sound</button>
+        </div>
+
+        <div class="group">
+          <div id="videoOpts">
+            <div class="row"><label for="quality">Quality</label><select id="quality"><option value="best">Best available</option></select></div>
+            <div class="row" id="codecRow"><label for="codec">Codec</label>
+              <select id="codec">
+                <option value="any">Best quality</option>
+                <option value="h264">Native H.264 (max 1080p)</option>
+              </select>
+            </div>
+            <div class="row" id="containerRow"><label for="container">Container</label>
+              <select id="container"><option value="mp4">MP4</option><option value="mkv">MKV</option><option value="webm">WebM</option></select>
+            </div>
+          </div>
+          <div id="audioOpts" class="hidden">
+            <div class="row"><label for="afmt">Format</label>
+              <select id="afmt">
+                <option value="mp3">MP3</option><option value="m4a">M4A (AAC)</option><option value="opus">Opus</option>
+                <option value="wav">WAV</option><option value="flac">FLAC</option>
+              </select>
+            </div>
+          </div>
+        </div>
+        <p id="codecWarn" class="infobar warn hidden"></p>
+
+        <div id="editOpts">
+          <div class="group-title">Editing</div>
+          <div class="group">
+            <label class="toggle row"><span>Convert for editing<small>H.264 MP4 that DaVinci Resolve and Premiere open</small></span><input type="checkbox" id="convert" /></label>
+            <div id="convOpts">
+              <div class="row"><label for="encoder">Encoder</label><select id="encoder"><option value="libx264">CPU (x264)</option></select></div>
+              <div class="row"><label for="convQ">Quality</label>
+                <select id="convQ"><option value="max">Near lossless</option><option value="high">High</option><option value="small">Smaller file</option></select>
+              </div>
+              <label class="toggle row"><span>Keep the original file</span><input type="checkbox" id="keepOrig" /></label>
+            </div>
+          </div>
+        </div>
+
+        <div class="group-title">Cutting</div>
+        <div class="group">
+          <div class="row"><label>Precision</label>
+            <div class="seg" id="cutSeg">
+              <button data-cut="fast" title="No re-encode. The start snaps to the nearest keyframe, which can be a few seconds early.">Fast</button>
+              <button data-cut="exact" title="Re-encodes so the cut lands on the exact second. Slower.">Exact</button>
+            </div>
+          </div>
+          <div class="row"><label for="preroll">Start before link time</label><div class="suffix"><input id="preroll" type="number" min="0" step="1" value="0" /><span>s</span></div></div>
+        </div>
+
+        <div class="group-title">Save</div>
+        <div class="group">
+          <div class="row col">
+            <label for="folder">Folder</label>
+            <div class="trow"><input id="folder" type="text" /><button id="browse" title="Browse"><i data-i="folder"></i></button></div>
+          </div>
+          <div class="row col">
+            <label for="tpl">File name <span class="muted">· yt-dlp template</span></label>
+            <input id="tpl" type="text" value="%(title)s" spellcheck="false" />
+          </div>
+        </div>
+
+        <details class="group expander">
+          <summary><span>More options</span><i data-i="down" class="chev"></i></summary>
+          <label class="toggle row"><span>Embed title and metadata</span><input type="checkbox" id="embedMeta" checked /></label>
+          <label class="toggle row"><span>Embed thumbnail</span><input type="checkbox" id="embedThumb" /></label>
+          <label class="toggle row"><span>Embed chapters</span><input type="checkbox" id="embedChapters" /></label>
+          <label class="toggle row"><span>Subtitles</span><input type="checkbox" id="subs" /></label>
+          <div class="row"><label for="subLangs">Subtitle languages</label><input id="subLangs" type="text" value="en.*,sl" class="narrow" /></div>
+          <label class="toggle row"><span>Include auto-generated subtitles</span><input type="checkbox" id="autoSubs" /></label>
+          <div class="row"><label for="cookies">Cookies from browser</label>
+            <select id="cookies">
+              <option value="">None</option><option value="firefox">Firefox</option><option value="chrome">Chrome</option>
+              <option value="edge">Edge</option><option value="brave">Brave</option>
+            </select>
+          </div>
+        </details>
+
+        <details class="group expander">
+          <summary><span>Command</span><i data-i="down" class="chev"></i></summary>
+          <div id="cmdPreview" class="cmd mono" title="The yt-dlp command that will run"></div>
+        </details>
+      </div>
+      <div class="panel-foot">
+        <button id="downloadBtn" class="accent big" disabled><i data-i="download"></i>Download</button>
+      </div>
+    </aside>
+  </main>
+
+  <section class="queue">
+    <div class="qhead"><h2>Downloads</h2><button id="clearDone" class="subtle small-btn">Clear finished</button></div>
+    <div id="jobs"><p class="muted qempty">Nothing downloaded yet.</p></div>
+  </section>
+
+  <dialog id="settings">
+    <div class="dlg-body">
+      <h2>Settings</h2>
+      <div class="row col"><label for="ytdlpPath">yt-dlp path <span class="muted">· empty uses PATH</span></label><input id="ytdlpPath" type="text" /></div>
+      <div class="row col"><label for="ffmpegPath">ffmpeg path <span class="muted">· empty uses PATH</span></label><input id="ffmpegPath" type="text" /></div>
+      <div class="row col"><label for="extraArgs">Extra yt-dlp arguments</label><input id="extraArgs" type="text" placeholder="e.g. --limit-rate 5M" /></div>
+      <div id="versions" class="muted mono"></div>
+      <div class="trow appver"><span class="muted">Yoink <span id="appVer"></span></span><button id="checkUpd" class="subtle small-btn">Check for updates</button></div>
+      <pre id="updateOut" class="log hidden"></pre>
+    </div>
+    <div class="dlg-foot">
+      <button id="updateBtn"><i data-i="sync"></i>Update yt-dlp</button>
+      <button id="closeSettings" class="accent">Done</button>
+    </div>
+  </dialog>
+
+  <div id="updateBar" class="updatebar hidden" role="status">
+    <i data-i="sync"></i>
+    <div><b>Yoink <span id="updVer"></span> is available</b><div id="updMsg" class="muted">Update now, it only takes a moment.</div></div>
+    <button id="updNow" class="accent">Update</button>
+    <button id="updLater" class="subtle icon" title="Later"><i data-i="dismiss"></i></button>
+  </div>
+
+  <div id="toast" class="toast"></div>
+  <script src="icons.js"></script>
+  <script src="main.js"></script>
+</body>
+</html>
