@@ -30,6 +30,10 @@ Paste a link, pick where it starts and ends, and Yoink saves just that part. It'
 - **Updates itself.** New versions are checked on start and installed with one click.
 - 1000+ sites: anything yt-dlp supports.
 
+## What's new
+
+See [CHANGELOG.md](CHANGELOG.md).
+
 ## Install
 
 Get the installer from the [latest release](https://github.com/Komovcsi/yoink/releases/latest).
