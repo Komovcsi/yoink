@@ -18,6 +18,7 @@
     <nav>
       <a href="#features">Features</a>
       <a href="#setup">Setup</a>
+      <a href="#browser">Browser button</a>
       <a href="https://github.com/Komovcsi/yoink" class="gh">
         <svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
         GitHub
@@ -36,7 +37,7 @@
         </a>
         <a class="btn" href="https://github.com/Komovcsi/yoink/releases/latest">Download for Mac</a>
       </div>
-      <p class="fine">Free and open source · Windows 10 and 11 · macOS 11 and newer · Updates itself</p>
+      <p class="fine">Free and open source · Windows 10 and 11 · macOS 11 and newer · <a href="https://github.com/Komovcsi/yoink/releases/latest">Linux</a> · Updates itself · English and Slovenian</p>
     </section>
 
     <section class="shot wrap">
@@ -74,8 +75,8 @@
       </article>
       <article>
         <div class="glyph"><svg viewBox="0 0 24 24"><path d="M5 12.5 10 17l9-10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
-        <h3>A queue that keeps going</h3>
-        <p>Start several clips at once, watch progress, cancel or retry, and open the finished file in Explorer.</p>
+        <h3>Playlists and a queue</h3>
+        <p>Grab a whole playlist or pick the videos you want. Downloads run side by side, you get a notification when they're done, and the list is still there next time.</p>
       </article>
     </section>
 
@@ -88,6 +89,18 @@
         <li><span class="n">1</span><div><b>Install the helpers (Windows)</b><pre><code>winget install yt-dlp.yt-dlp Gyan.FFmpeg</code></pre><p class="muted">Or skip this and click <b>Install them</b> in the app. On a Mac there's nothing to install: they come with Yoink.</p></div></li>
         <li><span class="n">2</span><div><b>Install Yoink</b><p class="muted">Run the installer from the <a href="https://github.com/Komovcsi/yoink/releases/latest">latest release</a>.</p></div></li>
         <li><span class="n">3</span><div><b>Paste a link</b><p class="muted">Press <kbd>Ctrl</kbd> <kbd>V</kbd> anywhere in the window and you're in.</p></div></li>
+      </ol>
+    </section>
+
+    <section id="browser" class="setup wrap">
+      <div>
+        <h2>Send videos from your browser</h2>
+        <p class="muted">Drag this button to your bookmarks bar. On any video page, click it and the video opens in Yoink. On YouTube and Twitch it starts where you paused.</p>
+      </div>
+      <ol>
+        <li><span class="n">↗</span><div><b>Drag to your bookmarks bar</b>
+          <p><a class="btn bookmarklet" href="javascript:(()=>{const u=new URL(location.href);const v=document.querySelector('video');if(v&&v.currentTime>1&&/youtube\.com|youtu\.be|twitch\.tv/.test(u.hostname))u.searchParams.set('t',Math.floor(v.currentTime)+'s');location.href='yoink://open?url='+encodeURIComponent(u.href)})()" onclick="event.preventDefault();alert('Drag this button to your bookmarks bar.')">Yoink it</a></p>
+          <p class="muted">Needs Yoink 0.1.4 or newer. The first time, your browser asks whether it may open Yoink.</p></div></li>
       </ol>
     </section>
 

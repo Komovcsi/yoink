@@ -20,6 +20,10 @@ Paste a link, pick where it starts and ends, and Yoink saves just that part. It'
 - **Preview for other sites too.** Twitch VODs, Dailymotion and others play right in the app, not just YouTube.
 - **Timestamps in links work.** `?t=1h2m3s` sets the start for you.
 - **Output for editing or posting.** H.264 MP4 that DaVinci Resolve and Premiere open, vertical 9:16 for Shorts, Reels and TikTok (with a crop frame on the preview), or a GIF. It uses your GPU when it can: NVIDIA NVENC, AMD AMF, Intel Quick Sync or Apple VideoToolbox.
+- **Playlists.** Paste a playlist link, tick the videos you want, download them all.
+- **From your browser.** A bookmark button opens the video you're watching in Yoink (`yoink://` link), and Yoink offers links you copy when you switch to it.
+- **Notifications and history.** You get a notification when downloads finish, and finished downloads are still listed next time.
+- **English and Slovenian.**
 - **Skip sponsors.** With SponsorBlock on, sponsor segments are cut from whole videos and shown on the timeline for clips, where one click splits your clip around them.
 - **Audio only** in MP3, M4A, Opus, WAV or FLAC.
 - **A download queue** with progress, cancel, retry, and open or show the finished file.
@@ -31,6 +35,7 @@ Paste a link, pick where it starts and ends, and Yoink saves just that part. It'
 Get the installer from the [latest release](https://github.com/Komovcsi/yoink/releases/latest).
 
 - **Windows:** the `-setup.exe`. Yoink needs yt-dlp and ffmpeg: click **Install them** in the app, or run `winget install yt-dlp.yt-dlp Gyan.FFmpeg`.
+- **Linux:** the `.AppImage` or `.deb`. Install yt-dlp and ffmpeg with your package manager.
 - **macOS:** the `aarch64.dmg` for Apple Silicon (M1 and newer) or the `x64.dmg` for Intel. yt-dlp and ffmpeg are included, nothing else to install. If you already have them (for example from Homebrew), Yoink uses yours.
 
 **macOS:** the app isn't notarized by Apple yet. The first time you open it, go to **System Settings > Privacy & Security** and click **Open Anyway**.

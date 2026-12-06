@@ -29,11 +29,26 @@
         </div>
       </div>
 
+      <div id="listPane" class="hidden">
+        <div class="meta">
+          <div class="meta-text">
+            <h1 id="listTitle">—</h1>
+            <div id="listSub" class="muted"></div>
+          </div>
+        </div>
+        <div class="listbar">
+          <label class="toggle"><input type="checkbox" id="listAll" checked /><span>Select all</span></label>
+          <span id="listCount" class="muted"></span>
+        </div>
+        <div id="listItems" class="plist"></div>
+      </div>
+
       <div id="videoPane" class="hidden">
         <div class="meta">
           <div class="meta-text">
             <h1 id="title">—</h1>
             <div id="sub" class="muted"></div>
+            <button id="openList" class="subtle small-btn hidden" title="Show every video in this playlist">Open the whole playlist</button>
           </div>
           <span id="liveBadge" class="badge hidden"></span>
         </div>
@@ -225,7 +240,16 @@
       <h2>Settings</h2>
       <div class="row col"><label for="ytdlpPath">yt-dlp path <span class="muted">· empty uses PATH</span></label><input id="ytdlpPath" type="text" /></div>
       <div class="row col"><label for="ffmpegPath">ffmpeg path <span class="muted">· empty uses PATH</span></label><input id="ffmpegPath" type="text" /></div>
-      <div class="row col"><label for="extraArgs">Extra yt-dlp arguments</label><input id="extraArgs" type="text" placeholder="e.g. --limit-rate 5M" /></div>
+      <div class="row col"><label for="extraArgs">Extra yt-dlp arguments</label><input id="extraArgs" type="text" placeholder="e.g. --no-check-certificates" /></div>
+      <div class="row"><label for="parallel">Downloads at the same time</label>
+        <select id="parallel"><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option></select>
+      </div>
+      <div class="row"><label for="rate">Speed limit per download</label><div class="suffix"><input id="rate" type="number" min="0" step="1" placeholder="none" /><span>MB/s</span></div></div>
+      <label class="toggle row"><span>Offer links I copy<small>When Yoink comes to the front, it offers the video link on your clipboard.</small></span><input type="checkbox" id="clipWatch" /></label>
+      <label class="toggle row"><span>Notify me when downloads finish<small>Only when Yoink isn't in front.</small></span><input type="checkbox" id="notify" /></label>
+      <div class="row"><label for="lang">Language</label>
+        <select id="lang"><option value="auto">Same as system</option><option value="en">English</option><option value="sl">Slovenščina</option></select>
+      </div>
       <div id="versions" class="muted mono"></div>
       <div class="trow appver"><span class="muted">Yoink <span id="appVer"></span></span><button id="checkUpd" class="subtle small-btn">Check for updates</button></div>
       <pre id="updateOut" class="log hidden"></pre>
@@ -243,9 +267,17 @@
     <button id="updLater" class="subtle icon" title="Later"><i data-i="dismiss"></i></button>
   </div>
 
+  <div id="clipBar" class="updatebar clipbar-offer hidden" role="status">
+    <i data-i="link"></i>
+    <div style="min-width:0"><b>Load the link you copied?</b><div id="clipUrl" class="muted clipurl"></div></div>
+    <button id="clipLoad" class="accent">Load</button>
+    <button id="clipNo" class="subtle icon" title="Not now"><i data-i="dismiss"></i></button>
+  </div>
+
   <div id="toast" class="toast"></div>
   <script src="vendor/hls.light.min.js"></script>
   <script src="icons.js"></script>
+  <script src="i18n.js"></script>
   <script src="main.js"></script>
 </body>
 </html>

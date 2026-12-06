@@ -316,3 +316,16 @@ dialog::backdrop { background: rgba(0, 0, 0, .3); }
 .cropbox::before { right: calc(100% + 2px); }
 .cropbox::after { left: calc(100% + 2px); }
 .player-wrap video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+
+/* ---------- playlists, copied-link offer ---------- */
+.listbar { display: flex; align-items: center; justify-content: space-between; margin: 16px 0 8px; font-size: 13px; }
+.plist { background: var(--card); border: 1px solid var(--card-stroke); border-radius: 8px; max-height: calc(100vh - 330px); overflow: auto; }
+.pitem { display: grid; grid-template-columns: auto 96px 1fr auto auto; gap: 14px; align-items: center; padding: 8px 10px 8px 14px; font-size: 13px; }
+.pitem + .pitem { border-top: 1px solid var(--divider); }
+.pitem img { width: 96px; height: 54px; object-fit: cover; border-radius: 4px; background: #000; }
+.pitem .pt { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pitem input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent); margin: 0; }
+.pitem.off { opacity: .55; }
+#openList { margin-top: 6px; }
+.clipbar-offer { right: auto; left: 50%; transform: translateX(-50%); bottom: auto; top: 64px; }
+.clipurl { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 300px; }

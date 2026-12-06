@@ -91,3 +91,6 @@ footer img { width: 18px; height: 18px; }
   .nav nav a:not(.gh) { display: none; }
   .hero { padding-top: 56px; }
 }
+
+.bookmarklet { margin-top: 12px; cursor: grab; background: var(--clip); border-color: transparent; color: #fff; }
+.bookmarklet:hover { background: #ff7a5c; }

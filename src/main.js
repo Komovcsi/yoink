@@ -19,6 +19,7 @@ const defaults = {
   afmt: "mp3", cut: "fast", preroll: 0, embedMeta: true, embedThumb: false, embedChapters: false,
   subs: false, subLangs: "en.*,sl", autoSubs: false, cookies: "", ytdlpPath: "", ffmpegPath: "", extraArgs: "",
   post: "none", encoder: "", convQ: "high", keepOrig: false, crop: "center", gifW: "480", sponsor: false,
+  parallel: "2", rate: "", clipWatch: true, notify: true, lang: "auto",
 };
 let S = { ...defaults };
 try {
@@ -75,7 +76,7 @@ let ytApi = null;
 /* ---------- toast ---------- */
 let toastTimer;
 function toast(msg, err = false) {
-  const t = $("toast"); t.innerHTML = icon(err ? "error" : "info"); t.append(msg); t.className = "toast show" + (err ? " err" : "");
+  const t = $("toast"); t.innerHTML = icon(err ? "error" : "info"); t.append(window.t(msg)); t.className = "toast show" + (err ? " err" : "");
   clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.className = "toast"), err ? 6000 : 2500);
 }
 
@@ -164,26 +165,32 @@ async function load(url) {
   url = url.trim();
   if (!url) return;
   $("url").value = url;
-  $("fetchBtn").disabled = true; $("fetchBtn").textContent = "Loading…";
+  $("fetchBtn").disabled = true; $("fetchBtn").textContent = t("Loading…");
   try {
     info = await invoke("probe", { url, ytdlp: S.ytdlpPath || null, extra: cookieArgs() });
   } catch (e) {
     toast(String(e).split("\n").pop() || "Could not load this link.", true);
-    $("fetchBtn").disabled = false; $("fetchBtn").textContent = "Load";
+    $("fetchBtn").disabled = false; $("fetchBtn").textContent = t("Load");
     return;
   }
-  $("fetchBtn").disabled = false; $("fetchBtn").textContent = "Load";
+  $("fetchBtn").disabled = false; $("fetchBtn").textContent = t("Load");
   info.url = url;
+  lastClip = url;
+  if (info.playlist) return showPlaylist();
   duration = typeof info.duration === "number" ? info.duration : null;
 
-  $("empty").classList.add("hidden"); $("videoPane").classList.remove("hidden");
+  $("empty").classList.add("hidden"); $("listPane").classList.add("hidden"); $("videoPane").classList.remove("hidden");
+  // A video opened from a YouTube playlist link: offer the whole list too.
+  const list = (() => { try { return new URL(url).searchParams.get("list"); } catch { return null; } })();
+  $("openList").classList.toggle("hidden", !(list && isYouTube()));
+  $("openList").onclick = () => load(`https://www.youtube.com/playlist?list=${encodeURIComponent(list)}`);
   $("title").textContent = info.title || url;
   $("sub").textContent = [info.uploader, info.extractor, duration ? fmt(duration, false) : null].filter(Boolean).join(" · ");
   $("durLabel").textContent = duration ? fmt(duration, false) : "—";
   const badge = $("liveBadge");
   const ls = info.live_status;
   badge.className = "badge" + (ls === "is_live" ? " live" : "");
-  badge.textContent = ls === "is_live" ? "LIVE NOW" : ls === "was_live" ? "Past livestream" : ls === "post_live" ? "Stream just ended (processing)" : "";
+  badge.textContent = t(ls === "is_live" ? "LIVE NOW" : ls === "was_live" ? "Past livestream" : ls === "post_live" ? "Stream just ended (processing)" : "");
   if (!badge.textContent) badge.classList.add("hidden");
   if (ls === "is_live") toast("This stream is still live. Cutting parts works best after it ends.", true);
   if (ls === "post_live") toast("YouTube is still processing this stream; only recent parts may be available.", true);
@@ -191,8 +198,8 @@ async function load(url) {
   fillQualities();
 
   // start time from the link (minus "start earlier" offset)
-  const t = linkStart(url);
-  start = t != null ? Math.max(0, t - (+S.preroll || 0)) : null;
+  const lt = linkStart(url);
+  start = lt != null ? Math.max(0, lt - (+S.preroll || 0)) : null;
   end = null;
   $("useSection").checked = start != null;
   syncTimes();
@@ -206,16 +213,57 @@ async function load(url) {
   updatePreview();
 }
 
+/* ---------- playlists ---------- */
+function showPlaylist() {
+  if (player) { try { player.destroy(); } catch {} player = null; playerReady = false; }
+  duration = null; clips = []; start = null; end = null;
+  for (const e of info.entries) e.on = true;
+  $("empty").classList.add("hidden"); $("videoPane").classList.add("hidden"); $("listPane").classList.remove("hidden");
+  $("listTitle").textContent = info.title || t("Playlist");
+  $("listSub").textContent = [info.uploader, info.extractor, t(`${info.entries.length} videos`)].filter(Boolean).join(" · ");
+  const box = $("listItems"); box.innerHTML = "";
+  info.entries.forEach((e) => {
+    const row = document.createElement("label"); row.className = "pitem";
+    row.innerHTML = `<input type="checkbox" checked /><img alt="" loading="lazy" /><span class="pt"></span><span class="muted mono"></span><button class="subtle small-btn" title="Open this video to cut a part of it">${icon("cut")}Cut</button>`;
+    tDom(row);
+    const [cb, img, tt, d, cut] = row.children;
+    if (e.thumbnail) img.src = e.thumbnail;
+    tt.textContent = e.title || e.url; tt.title = e.title || "";
+    d.textContent = e.duration ? fmt(e.duration, false) : "";
+    cb.onchange = () => { e.on = cb.checked; row.classList.toggle("off", !e.on); paintList(); };
+    cut.onclick = (ev) => { ev.preventDefault(); load(e.url); };
+    box.append(row);
+  });
+  $("listAll").checked = true;
+  fillQualities();
+  paintList();
+  $("downloadBtn").disabled = false;
+}
+function paintList() {
+  const n = info.entries.filter((e) => e.on).length;
+  $("listAll").checked = n === info.entries.length;
+  $("listAll").indeterminate = n > 0 && n < info.entries.length;
+  $("listCount").textContent = t(`${n} of ${info.entries.length} selected`);
+  updatePreview();
+}
+$("listAll").addEventListener("change", () => {
+  const on = $("listAll").checked;
+  $("listItems").querySelectorAll(".pitem").forEach((row, i) => { info.entries[i].on = on; row.firstElementChild.checked = on; row.classList.toggle("off", !on); });
+  paintList();
+});
+
 function fillQualities() {
   const sel = $("quality");
   const best = {};
+  // A playlist has no format list yet: offer the usual sizes, yt-dlp takes the closest one at or below.
+  if (info.playlist) for (const h of [2160, 1440, 1080, 720, 480]) best[h] = 30;
   for (const f of info.formats || []) {
     if (!f.height || f.vcodec === "none") continue;
     best[f.height] = Math.max(best[f.height] || 0, f.fps || 0);
   }
   const hs = Object.keys(best).map(Number).sort((a, b) => b - a);
   const name = (h) => (h >= 2160 ? " (4K)" : h >= 1440 ? " (2K)" : h >= 1080 ? " (Full HD)" : h >= 720 ? " (HD)" : "");
-  sel.innerHTML = `<option value="best">${hs[0] ? `Best (${hs[0]}p)` : "Best available"}</option>` +
+  sel.innerHTML = `<option value="best">${t(hs[0] ? `Best (${hs[0]}p)` : "Best available")}</option>` +
     hs.map((h) => `<option value="${h}">${h}p${best[h] > 30 ? Math.round(best[h]) : ""}${name(h)}</option>`).join("");
   if (S.height !== "best") {
     const pick = hs.find((h) => h <= +S.height);
@@ -235,7 +283,7 @@ function syncTimes() {
     if (e != null && e <= s) txt = "end is before start";
     else txt = e != null ? fmt(e - s) : `${fmt(s)} → end`;
   }
-  $("clipLen").textContent = txt;
+  $("clipLen").textContent = t(txt);
   drawTimeline();
   updatePreview();
 }
@@ -301,7 +349,7 @@ function updateHead(t) {
   if (t == null) return;
   $("tlHead").style.left = pct(t) + "%";
   const ch = chapters().find((c) => t >= c.start_time && t < c.end_time);
-  $("nowLabel").textContent = "now " + fmt(t) + (ch?.title ? " · " + ch.title : "");
+  $("nowLabel").textContent = window.t("now " + fmt(t)) + (ch?.title ? " · " + ch.title : "");
 }
 setInterval(() => {
   updateHead();
@@ -349,7 +397,7 @@ function section() {
 }
 // "%" starts a yt-dlp template field, and Windows won't take these in file names.
 const safeName = (x) => String(x).replace(/[<>:"/\\|?*\x00-\x1f]/g, "").replace(/%/g, "%%").trim().slice(0, 80);
-function buildArgs(sec = section(), name = "") {
+function buildArgs(sec = section(), name = "", url = info?.url) {
   const a = [
     "--newline", "--progress", "--no-playlist", "--no-update", "--color", "never", "--no-mtime",
     "--progress-template", "download:[PROG] %(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s",
@@ -392,9 +440,10 @@ function buildArgs(sec = section(), name = "") {
     if (S.autoSubs) a.push("--write-auto-subs");
   }
   a.push(...cookieArgs());
+  if (+S.rate > 0) a.push("--limit-rate", `${+S.rate}M`);
   if (S.ffmpegPath) a.push("--ffmpeg-location", S.ffmpegPath);
   a.push(...splitArgs(S.extraArgs));
-  a.push("--", info?.url || $("url").value.trim());
+  a.push("--", url || $("url").value.trim());
   return { args: a, sec };
 }
 const converting = () => S.post !== "none" && S.mode !== "a";
@@ -463,7 +512,7 @@ function paintConvert() {
   $("gifRow").classList.toggle("hidden", p !== "gif");
   $("encRow").classList.toggle("hidden", p === "gif");
   $("convQRow").classList.toggle("hidden", p === "gif");
-  $("postHint").textContent = POST_HINT[p] || "";
+  $("postHint").textContent = t(POST_HINT[p] || "");
   paintCrop();
   $("codecRow").classList.toggle("hidden", conv);
   $("containerRow").classList.toggle("hidden", conv);
@@ -493,9 +542,9 @@ function paintChapters() {
   const ch = chapters(), sel = $("chapterSel");
   sel.classList.toggle("hidden", !ch.length);
   sel.innerHTML = "";
-  sel.append(new Option(`Chapters (${ch.length})…`, ""));
-  ch.forEach((c, i) => sel.append(new Option(`${fmt(c.start_time, false)}  ${c.title || "Chapter " + (i + 1)}`, String(i))));
-  if (ch.length > 1) sel.append(new Option(`Every chapter as its own clip`, "all"));
+  sel.append(new Option(t(`Chapters (${ch.length})…`), ""));
+  ch.forEach((c, i) => sel.append(new Option(`${fmt(c.start_time, false)}  ${c.title || t("Chapter " + (i + 1))}`, String(i))));
+  if (ch.length > 1) sel.append(new Option(t("Every chapter as its own clip"), "all"));
   sel.value = "";
 }
 $("chapterSel").addEventListener("change", () => {
@@ -541,9 +590,10 @@ function renderClips() {
     const len = (c.e ?? duration ?? 0) - c.s;
     row.innerHTML = `<span class="n"></span><span class="mono"></span><span class="mono muted"></span><span class="ct"></span>
       <span class="acts"><button class="subtle icon" title="Play from here">${icon("play")}</button><button class="subtle icon" title="Edit: put it back on the timeline">${icon("cut")}</button><button class="subtle icon" title="Remove">${icon("delete")}</button></span>`;
-    const [n, t, l, ct] = row.children;
+    tDom(row);
+    const [n, tt, l, ct] = row.children;
     n.textContent = i + 1;
-    t.textContent = `${fmt(c.s)} → ${c.e != null ? fmt(c.e) : "end"}`;
+    tt.textContent = tParts(`${fmt(c.s)} → ${c.e != null ? fmt(c.e) : "end"}`);
     l.textContent = len > 0 ? fmt(len) : "";
     ct.textContent = c.name; ct.title = c.name;
     const [play, edit, del] = row.querySelectorAll("button");
@@ -553,19 +603,29 @@ function renderClips() {
     list.append(row);
   });
   const total = clips.reduce((a, c) => a + Math.max(0, (c.e ?? duration ?? 0) - c.s), 0);
-  $("clipsInfo").textContent = clips.length ? `${clips.length} clip${clips.length > 1 ? "s" : ""} · ${fmt(total)} in total` : "";
+  $("clipsInfo").textContent = clips.length ? t(`${clips.length} clip${clips.length > 1 ? "s" : ""} · ${fmt(total)} in total`) : "";
   drawMarks(); paintDownloadBtn(); updatePreview();
 }
 // What a press of Download will fetch: every clip in the list plus the current selection.
 function pending() {
+  if (info?.playlist) {
+    const sel = info.entries.filter((e) => e.on).map((e) => ({ sec: null, name: "", url: e.url, title: e.title, thumb: e.thumbnail, dur: e.duration }));
+    return sel.length ? sel : [];
+  }
   const out = clips.map((c) => ({ sec: { s: c.s, e: c.e }, name: c.name }));
   const sec = section();
   if (sec && !clips.some((c) => sameClip(c, sec))) out.push({ sec, name: selName(sec) });
   return out.length ? out : [{ sec: null, name: "" }];
 }
 function paintDownloadBtn() {
+  if (info?.playlist) {
+    const n = pending().length;
+    $("downloadBtn").disabled = !n;
+    $("downloadBtn").innerHTML = `${icon("download")}` + t(n === 1 ? "Download 1 video" : `Download ${n} videos`);
+    return;
+  }
   const n = info ? pending().filter((p) => p.sec).length : 0;
-  $("downloadBtn").innerHTML = `${icon("download")}` + (n > 1 ? `Download ${n} clips` : "Download");
+  $("downloadBtn").innerHTML = `${icon("download")}` + t(n > 1 ? `Download ${n} clips` : "Download");
 }
 
 /* ---------- SponsorBlock (only asked when the switch is on) ---------- */
@@ -594,14 +654,14 @@ function updateCodecWarn() {
   const cap = h264Cap();
   const show = info && S.mode !== "a" && !converting() && S.codec === "h264" && cap && top > cap;
   w.classList.toggle("hidden", !show);
-  if (show) w.textContent = `H.264 only goes up to ${cap}p for this video, so you'll get ${cap}p. Pick "Best quality" codec for ${top}p.`;
+  if (show) w.textContent = t(`H.264 only goes up to ${cap}p for this video, so you'll get ${cap}p. Pick "Best quality" codec for ${top}p.`);
 }
 function updatePreview() {
   updateCodecWarn();
   if (!info) { $("cmdPreview").textContent = ""; return; }
   const q = (x) => (/[\s"&|<>^%]/.test(x) ? `"${x.replace(/"/g, '\\"')}"` : x);
   const first = pending()[0];
-  $("cmdPreview").textContent = "yt-dlp " + buildArgs(first.sec, first.name).args.map(q).join(" ");
+  $("cmdPreview").textContent = first ? "yt-dlp " + buildArgs(first.sec, first.name, first.url).args.map(q).join(" ") : "";
   paintDownloadBtn();
 }
 
@@ -615,22 +675,23 @@ function describe(sec) {
   const post = !converting() ? "" : S.post === "gif" ? " · → GIF" : ` · → ${S.post === "vertical" ? "9:16" : "H.264"} (${ENC_NAMES[S.encoder] || "CPU"})`;
   return `${what.replace(/\s+/g, " ").trim()} · ${part}` + post;
 }
-const MAX_RUNNING = 2; // more than this mostly fights over the same bandwidth
 async function startDownload() {
   if (!info) return;
   if ($("useSection").checked && start != null && end != null && end <= start) { toast("End must be after start.", true); return; }
   if (!S.folder) { toast("Pick a folder to save to.", true); return; }
   const list = pending();
-  for (const { sec, name } of list) {
-    const { args } = buildArgs(sec, name);
+  if (!list.length) return;
+  for (const { sec, name, url, title, thumb, dur } of list) {
+    const { args } = buildArgs(sec, name, url);
     const id = nextId++;
-    const clipLen = sec ? (sec.e ?? duration ?? 0) - sec.s : duration;
-    const job = { id, args, title: (name ? name + " · " : "") + info.title, thumb: info.thumbnail, desc: describe(sec), clipLen, log: [], state: "queued", file: null, err: null,
+    const clipLen = sec ? (sec.e ?? duration ?? 0) - sec.s : url ? dur ?? null : duration;
+    const job = { id, args, title: title || (name ? name + " · " : "") + info.title, thumb: thumb || info.thumbnail, desc: describe(sec), clipLen, log: [], state: "queued", file: null, err: null,
       post: converting() ? S.post : "none", enc: S.encoder || "libx264", q: S.convQ, crop: S.crop, gifW: S.gifW, keepOrig: S.keepOrig, phase: "download" };
     jobs.set(id, job);
     renderJob(job); updateJob(job);
   }
-  if (list.length > 1) {
+  if (info.playlist) toast(`${list.length} videos added to Downloads.`);
+  else if (list.length > 1) {
     toast(`${list.length} clips added to Downloads.`);
     clips = []; start = null; end = null; $("useSection").checked = false; syncTimes(); renderClips();
   }
@@ -639,7 +700,7 @@ async function startDownload() {
 function runQueue() {
   let running = [...jobs.values()].filter((j) => j.state === "running").length;
   for (const job of [...jobs.values()].sort((a, b) => a.id - b.id)) {
-    if (running >= MAX_RUNNING) break;
+    if (running >= (+S.parallel || 2)) break;
     if (job.state !== "queued") continue;
     running++;
     job.state = "running"; job.status = null; job.pct = null; updateJob(job);
@@ -655,9 +716,10 @@ function renderJob(job) {
     <div class="bar indet"><i></i></div><div class="js status">Starting…</div></div>
     <div class="acts"><button class="cancel subtle icon" title="Cancel">${icon("dismiss")}</button><button class="open hidden" title="Open">${icon("open")}Open</button><button class="show subtle icon" title="Show in folder">${icon("folder")}</button><button class="retry subtle icon hidden" title="Retry">${icon("retry")}</button><button class="logb subtle icon" title="Log">${icon("log")}</button></div>
     <pre class="log hidden"></pre>`;
+  tDom(el);
   if (job.thumb) el.querySelector("img").src = job.thumb;
   el.querySelector(".jt").textContent = job.title;
-  el.querySelector(".desc").textContent = job.desc;
+  el.querySelector(".desc").textContent = tParts(job.desc);
   el.querySelector(".cancel").onclick = () => {
     if (job.state === "queued") { job.state = "cancelled"; updateJob(job); return; }
     job.cancelled = true; invoke("cancel_download", { id: job.id });
@@ -683,6 +745,7 @@ function updateJob(job) {
   if (job.state === "done") status = "Done · " + (job.file || "");
   if (job.state === "failed") status = "Failed · " + (job.err || "see log");
   if (job.state === "cancelled") status = "Cancelled";
+  status = t(status);
   el.querySelector(".status").textContent = status;
   el.querySelector(".status").title = status;
   el.querySelector(".cancel").classList.toggle("hidden", job.state !== "running" && job.state !== "queued");
@@ -736,10 +799,68 @@ T.event.listen("job-done", async ({ payload: { id, code } }) => {
   else if (code === 0) job.state = "done";
   else { job.state = "failed"; job.err = job.err || `${job.phase === "convert" ? "ffmpeg" : "yt-dlp"} exited with code ${code}`; }
   updateJob(job);
-  if (job.state === "done") toast("Finished: " + job.title);
+  if (job.state === "done") { toast("Finished: " + job.title); remember(job); }
   if (job.state === "failed") toast("Download failed: " + job.err, true);
+  if (job.state === "done" || job.state === "failed") finishedSinceNotify.push(job);
   runQueue();
+  notifyIfIdle();
 });
+
+/* ---------- history: finished downloads stay listed after a restart ---------- */
+const HKEY = "yoink.history.v1";
+const history = () => { try { return JSON.parse(localStorage.getItem(HKEY) || "[]"); } catch { return []; } };
+function remember(job) {
+  const h = history().filter((x) => x.file !== job.file);
+  h.unshift({ title: job.title, desc: job.desc, file: job.file, thumb: job.thumb, at: Date.now() });
+  try { localStorage.setItem(HKEY, JSON.stringify(h.slice(0, 50))); } catch {}
+}
+function restoreHistory() {
+  for (const x of history().reverse()) {
+    const job = { id: nextId++, title: x.title, thumb: x.thumb, desc: x.desc, file: x.file, log: [], state: "done", restored: true };
+    jobs.set(job.id, job); renderJob(job); updateJob(job);
+  }
+}
+
+/* ---------- system notification when everything is done and Yoink is in the background ---------- */
+let finishedSinceNotify = [];
+async function notifyIfIdle() {
+  if ([...jobs.values()].some((j) => j.state === "running" || j.state === "queued")) return;
+  const done = finishedSinceNotify; finishedSinceNotify = [];
+  if (!done.length || !S.notify || document.hasFocus() || !T.notification) return;
+  const ok = done.filter((j) => j.state === "done").length, bad = done.length - ok;
+  const title = bad ? (ok ? `${ok} downloaded, ${bad} failed` : `${bad} download${bad > 1 ? "s" : ""} failed`) : ok === 1 ? "Download finished" : `${ok} downloads finished`;
+  try {
+    let granted = await T.notification.isPermissionGranted();
+    if (!granted) granted = (await T.notification.requestPermission()) === "granted";
+    if (granted) T.notification.sendNotification({ title: t(title), body: done.length === 1 ? done[0].title : "Yoink" });
+  } catch {}
+}
+
+/* ---------- offer a link copied in the browser ---------- */
+let lastClip = "";
+async function checkClipboard() {
+  if (!S.clipWatch || !T.clipboardManager || $("settings").open) return;
+  let text = "";
+  try { text = ((await T.clipboardManager.readText()) || "").trim(); } catch { return; }
+  if (!/^https?:\/\/\S+$/.test(text) || text === lastClip || text === info?.url) return;
+  lastClip = text;
+  $("clipUrl").textContent = text; $("clipUrl").title = text;
+  $("clipBar").classList.remove("hidden");
+}
+window.addEventListener("focus", checkClipboard);
+$("clipLoad").onclick = () => { $("clipBar").classList.add("hidden"); load(lastClip); };
+$("clipNo").onclick = () => $("clipBar").classList.add("hidden");
+
+/* ---------- yoink://open?url=... from the browser button ---------- */
+function openDeepLinks(urls) {
+  for (const u of urls || []) {
+    try {
+      const target = new URL(u).searchParams.get("url");
+      if (target && /^https?:\/\//.test(target)) { $("clipBar").classList.add("hidden"); load(target); return; }
+    } catch {}
+  }
+}
+T.deepLink?.onOpenUrl?.(openDeepLinks);
 
 /* ---------- wiring ---------- */
 $("urlForm").addEventListener("submit", (e) => { e.preventDefault(); load($("url").value); });
@@ -810,12 +931,17 @@ $("addClip").onclick = addClip;
 // plain inputs bound to settings
 const bind = { codec: "codec", container: "container", afmt: "afmt", preroll: "preroll", folder: "folder", tpl: "tpl",
   subLangs: "subLangs", cookies: "cookies", ytdlpPath: "ytdlpPath", ffmpegPath: "ffmpegPath", extraArgs: "extraArgs",
-  encoder: "encoder", convQ: "convQ", post: "post", gifW: "gifW" };
+  encoder: "encoder", convQ: "convQ", post: "post", gifW: "gifW", parallel: "parallel", rate: "rate", lang: "lang" };
 for (const [id, key] of Object.entries(bind)) {
   $(id).value = S[key];
   $(id).addEventListener("input", () => { S[key] = $(id).value; save(); updatePreview(); });
 }
-for (const key of ["embedMeta", "embedThumb", "embedChapters", "subs", "autoSubs", "keepOrig", "sponsor"]) {
+$("parallel").addEventListener("change", runQueue);
+$("lang").addEventListener("change", () => {
+  if ([...jobs.values()].some((j) => j.state === "running" || j.state === "queued")) toast("The new language shows next time you open Yoink.");
+  else location.reload();
+});
+for (const key of ["embedMeta", "embedThumb", "embedChapters", "subs", "autoSubs", "keepOrig", "sponsor", "clipWatch", "notify"]) {
   $(key).checked = !!S[key];
   $(key).addEventListener("change", () => { S[key] = $(key).checked; save(); paintConvert(); updatePreview(); if (key === "sponsor") loadSponsor(); });
 }
@@ -834,38 +960,40 @@ $("browse").onclick = async () => {
 };
 $("downloadBtn").onclick = startDownload;
 $("clearDone").onclick = () => {
-  for (const [id, j] of jobs) if (j.state !== "running") { j.el?.remove(); jobs.delete(id); }
-  if (!jobs.size) $("jobs").innerHTML = '<p class="muted qempty">Nothing downloaded yet.</p>';
+  for (const [id, j] of jobs) if (j.state !== "running" && j.state !== "queued") { j.el?.remove(); jobs.delete(id); }
+  try { localStorage.removeItem(HKEY); } catch {}
+  if (!jobs.size) $("jobs").innerHTML = `<p class="muted qempty">${t("Nothing downloaded yet.")}</p>`;
 };
 
 // settings dialog
 async function showVersions() {
   const v = await invoke("check_tools", { ytdlp: S.ytdlpPath || null, ffmpeg: S.ffmpegPath || null });
-  $("versions").innerHTML = `yt-dlp: ${v.ytdlp || '<b>not found</b>'}<br>ffmpeg: ${(v.ffmpeg || '<b>not found</b>').replace(/ Copyright.*/, "")}`;
+  const nf = `<b>${t("not found")}</b>`;
+  $("versions").innerHTML = `yt-dlp: ${v.ytdlp || nf}<br>ffmpeg: ${(v.ffmpeg || nf).replace(/ Copyright.*/, "")}`;
   return v;
 }
 $("settingsBtn").onclick = () => { $("settings").showModal(); showVersions(); };
 $("closeSettings").onclick = async () => { $("settings").close(); const v = await showVersions(); paintTools(v); if (v.ffmpeg) loadEncoders(); };
 $("updateBtn").onclick = async () => {
-  $("updateBtn").disabled = true; $("updateBtn").textContent = "Updating…";
-  const out = $("updateOut"); out.classList.remove("hidden"); out.textContent = "Running…";
+  $("updateBtn").disabled = true; $("updateBtn").textContent = t("Updating…");
+  const out = $("updateOut"); out.classList.remove("hidden"); out.textContent = t("Running…");
   try { out.textContent = await invoke("update_ytdlp", { ytdlp: S.ytdlpPath || null }); } catch (e) { out.textContent = String(e); }
-  $("updateBtn").disabled = false; $("updateBtn").textContent = "Update yt-dlp";
+  $("updateBtn").disabled = false; $("updateBtn").innerHTML = `${icon("sync")}${t("Update yt-dlp")}`;
   showVersions();
 };
 
 function paintTools(v) {
   const missing = [!v.ytdlp && "yt-dlp", !v.ffmpeg && "ffmpeg"].filter(Boolean);
   $("toolsMissing").classList.toggle("hidden", !missing.length);
-  if (missing.length) $("toolsMsg").textContent = `Yoink needs ${missing.join(" and ")} to download and cut videos.`;
+  if (missing.length) $("toolsMsg").textContent = t(`Yoink needs ${missing.join(" and ")} to download and cut videos.`);
 }
 $("installTools").onclick = async () => {
   const b = $("installTools");
-  b.disabled = true; b.textContent = "Installing… (about a minute)";
+  b.disabled = true; b.textContent = t("Installing… (about a minute)");
   try { await invoke("install_tools"); } catch (e) { toast(String(e), true); }
   const v = await showVersions();
   paintTools(v);
-  b.disabled = false; b.innerHTML = `${icon("download")}Install them`;
+  b.disabled = false; b.innerHTML = `${icon("download")}${t("Install them")}`;
   if (v.ytdlp && v.ffmpeg) { toast("All set. Paste a link to start."); loadEncoders(); }
   else toast("Install didn't finish. Check winget, or set the paths in Settings.", true);
 };
@@ -897,12 +1025,12 @@ $("updNow").onclick = async () => {
   try {
     await pendingUpdate.downloadAndInstall((ev) => {
       if (ev.event === "Started") total = ev.data.contentLength || 0;
-      else if (ev.event === "Progress") { got += ev.data.chunkLength; $("updMsg").textContent = total ? `Downloading ${Math.round((100 * got) / total)}%` : "Downloading…"; }
-      else if (ev.event === "Finished") $("updMsg").textContent = "Installing…";
+      else if (ev.event === "Progress") { got += ev.data.chunkLength; $("updMsg").textContent = t(total ? `Downloading ${Math.round((100 * got) / total)}%` : "Downloading…"); }
+      else if (ev.event === "Finished") $("updMsg").textContent = t("Installing…");
     });
     await T.process.relaunch();
   } catch (e) {
-    $("updMsg").textContent = "Update failed. Try again later.";
+    $("updMsg").textContent = t("Update failed. Try again later.");
     b.disabled = false; $("updLater").disabled = false;
     toast(String(e), true);
   }
@@ -913,6 +1041,9 @@ T.app?.getVersion?.().then((v) => ($("appVer").textContent = v));
 // startup
 (async () => {
   setTimeout(() => checkUpdate(false), 4000);
+  restoreHistory();
+  try { openDeepLinks(await T.deepLink?.getCurrent?.()); } catch {}
+  if (!info) setTimeout(checkClipboard, 600);
   if (!S.folder) { S.folder = await invoke("default_dir"); $("folder").value = S.folder; save(); }
   const v = await showVersions();
   paintTools(v);

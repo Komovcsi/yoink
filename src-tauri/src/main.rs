@@ -77,7 +77,8 @@ fn cmd(program: &str) -> Command {
 #[tauri::command]
 async fn probe(url: String, ytdlp: Option<String>, extra: Vec<String>) -> Result<Value, String> {
     let out = cmd(&bin(&ytdlp, "yt-dlp"))
-        .args(["-J", "--no-playlist", "--no-warnings"])
+        // --flat-playlist keeps a playlist link fast: just the list, not every video's details.
+        .args(["-J", "--no-playlist", "--flat-playlist", "--no-warnings"])
         .args(&extra)
         .arg(&url)
         .output()
@@ -87,6 +88,28 @@ async fn probe(url: String, ytdlp: Option<String>, extra: Vec<String>) -> Result
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
     }
     let v: Value = serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())?;
+    if v["_type"] == "playlist" {
+        let entries: Vec<Value> = v["entries"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter(|e| e["url"].is_string() || e["webpage_url"].is_string())
+                    .map(|e| {
+                        let thumb = e["thumbnails"].as_array().and_then(|t| t.last()).map(|t| t["url"].clone()).unwrap_or(Value::Null);
+                        json!({
+                            "id": e["id"], "title": e["title"], "duration": e["duration"],
+                            "url": if e["webpage_url"].is_string() { e["webpage_url"].clone() } else { e["url"].clone() },
+                            "thumbnail": if e["thumbnail"].is_string() { e["thumbnail"].clone() } else { thumb },
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        return Ok(json!({
+            "playlist": true, "title": v["title"], "uploader": v["uploader"].as_str().or(v["channel"].as_str()),
+            "extractor": v["extractor_key"], "entries": entries
+        }));
+    }
     let formats: Vec<Value> = v["formats"]
         .as_array()
         .map(|a| {
@@ -330,8 +353,15 @@ async fn install_tools() -> Result<String, String> {
     Ok(String::from_utf8_lossy(&o.stdout).trim().to_string())
 }
 
+/// Linux: every distro packages these differently, so point to the package manager.
+#[cfg(all(unix, not(target_os = "macos")))]
+#[tauri::command]
+async fn install_tools() -> Result<String, String> {
+    Err("Install them with your package manager, for example: sudo apt install ffmpeg yt-dlp (or pipx install yt-dlp for the newest version).".into())
+}
+
 /// Install yt-dlp and ffmpeg with winget.
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
 #[tauri::command]
 async fn install_tools() -> Result<String, String> {
     let o = cmd("winget")
@@ -493,9 +523,23 @@ fn prepare_bundled_tools(app: &AppHandle) {
 
 fn main() {
     tauri::Builder::default()
+        // A second launch (for example a yoink:// link) hands its link to the running window instead.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.set_focus();
+            }
+        }))
+        .plugin(tauri_plugin_deep_link::init())
         .setup(|_app| {
             #[cfg(target_os = "macos")]
             prepare_bundled_tools(_app.handle());
+            // The installer registers yoink:// too; this covers portable copies and AppImages.
+            #[cfg(any(windows, target_os = "linux"))]
+            {
+                use tauri_plugin_deep_link::DeepLinkExt;
+                let _ = _app.deep_link().register_all();
+            }
             Ok(())
         })
         .register_asynchronous_uri_scheme_protocol("yproxy", |_ctx, request, responder| {
@@ -505,6 +549,8 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_notification::init())
         .manage(Jobs::default())
         .invoke_handler(tauri::generate_handler![
             probe,
