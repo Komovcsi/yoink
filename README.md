@@ -58,7 +58,9 @@ On macOS, run `bash scripts/fetch-mac-tools.sh arm64` (or `amd64`) first to bund
 
 ## Releasing
 
-Push a tag like `v0.2.0`. GitHub Actions builds Windows and macOS, signs the update files and makes a **draft** release. Publish the draft and every installed copy offers the update.
+Push a tag like `v0.2.0`. GitHub Actions builds Windows, macOS and Linux, signs the update files and makes a **draft** release. Publish the draft and every installed copy offers the update.
+
+After the builds, `scripts/tidy-release.sh` trims the draft to the installers and `latest.json`. The Mac update archives move to the `updates` pre-release, and `latest.json` points to them there. Add the new section from `CHANGELOG.md` to the release notes before you publish.
 
 Update files are signed with the key in the `TAURI_SIGNING_PRIVATE_KEY` repository secret. Keep a backup of that key: without it, existing installs can't receive updates.
 

@@ -72,3 +72,15 @@ jobs:
           APP=$(find src-tauri/target/${{ matrix.rust }}/release/bundle/macos -maxdepth 1 -name "*.app" | head -1)
           ls -la "$APP/Contents/Resources/resources/mac"
           file "$APP/Contents/Resources/resources/mac/"*
+
+  # Leave only the installers (and latest.json) on the release page.
+  # Update-only files move to the "updates" release; see scripts/tidy-release.sh.
+  tidy:
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash scripts/tidy-release.sh "${{ github.ref_name }}"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
