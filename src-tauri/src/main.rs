@@ -95,11 +95,103 @@ async fn probe(url: String, ytdlp: Option<String>, extra: Vec<String>) -> Result
                 .collect()
         })
         .unwrap_or_default();
+    let preview = v["formats"].as_array().map(|a| pick_preview(a)).unwrap_or(Value::Null);
+    // Remember the headers yt-dlp would send (user agent, referer) for the preview proxy.
+    if let Some(h) = v["formats"].as_array().and_then(|a| a.iter().find(|f| f["url"] == preview["url"])).and_then(|f| f["http_headers"].as_object()) {
+        *PREVIEW_HEADERS.lock().unwrap() = h.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect();
+    }
     Ok(json!({
         "id": v["id"], "title": v["title"], "duration": v["duration"], "thumbnail": v["thumbnail"],
         "uploader": v["uploader"], "live_status": v["live_status"], "extractor": v["extractor_key"],
-        "webpage_url": v["webpage_url"], "chapters": v["chapters"], "formats": formats
+        "webpage_url": v["webpage_url"], "chapters": v["chapters"], "formats": formats, "preview": preview
     }))
+}
+
+static PREVIEW_HEADERS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+/// `yproxy://localhost/<encoded url>`: fetch an HLS playlist or segment for the preview player.
+/// Many video CDNs send no CORS headers, so the webview can't fetch them itself.
+async fn proxy_fetch(path: &str) -> tauri::http::Response<Vec<u8>> {
+    use tauri::http::Response;
+    let fail = |code: u16, msg: String| Response::builder().status(code).header("Access-Control-Allow-Origin", "*").body(msg.into_bytes()).unwrap();
+    let target = percent_decode(path.trim_start_matches('/'));
+    if !(target.starts_with("https://") || target.starts_with("http://")) {
+        return fail(400, "only http(s)".into());
+    }
+    #[allow(deprecated)] // same call the updater plugin makes
+    if rustls::crypto::CryptoProvider::get_default().is_none() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    }
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    let client = CLIENT.get_or_init(|| reqwest::Client::builder().build().unwrap_or_default());
+    let mut req = client.get(&target);
+    for (k, v) in PREVIEW_HEADERS.lock().unwrap().iter() {
+        req = req.header(k.as_str(), v.as_str());
+    }
+    match req.send().await {
+        Ok(r) => {
+            let status = r.status().as_u16();
+            let ctype = r.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("application/octet-stream").to_string();
+            match r.bytes().await {
+                Ok(b) => Response::builder()
+                    .status(status)
+                    .header("Content-Type", ctype)
+                    .header("Access-Control-Allow-Origin", "*")
+                    .body(b.to_vec())
+                    .unwrap(),
+                Err(e) => fail(502, e.to_string()),
+            }
+        }
+        Err(e) => fail(502, e.to_string()),
+    }
+}
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Some(v) = std::str::from_utf8(&b[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok()) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Pick a stream the webview can play for picking times on sites without an embeddable player:
+/// a plain file with sound first, then HLS (played with hls.js), then a silent file. Around 720p.
+fn pick_preview(fmts: &[Value]) -> Value {
+    let mut best: Option<(i64, i64, Value)> = None;
+    for f in fmts {
+        let Some(url) = f["url"].as_str() else { continue };
+        let proto = f["protocol"].as_str().unwrap_or("");
+        let vc = f["vcodec"].as_str();
+        let ac = f["acodec"].as_str();
+        if vc == Some("none") { continue }
+        let audio = ac.map_or(true, |a| a != "none");
+        let ext = f["ext"].as_str().unwrap_or("");
+        let (kind, score) = if proto.contains("m3u8") {
+            ("hls", if audio { 2 } else { 0 })
+        } else if proto.starts_with("http") && matches!(ext, "mp4" | "webm" | "m4v" | "mov") {
+            ("file", if audio { 3 } else { 1 })
+        } else {
+            continue;
+        };
+        if score == 0 { continue }
+        let h = f["height"].as_i64().unwrap_or(480);
+        // closest to 720p, preferring smaller over bigger
+        let fit = if h <= 720 { h } else { 720 - (h - 720) };
+        if best.as_ref().map_or(true, |(s, b, _)| score > *s || (score == *s && fit > *b)) {
+            best = Some((score, fit, json!({ "url": url, "kind": kind, "audio": audio })));
+        }
+    }
+    best.map(|b| b.2).unwrap_or(Value::Null)
 }
 
 /// Stream a pipe line by line (splitting on \r too, for ffmpeg/yt-dlp progress).
@@ -406,6 +498,10 @@ fn main() {
             prepare_bundled_tools(_app.handle());
             Ok(())
         })
+        .register_asynchronous_uri_scheme_protocol("yproxy", |_ctx, request, responder| {
+            let path = request.uri().path().to_string();
+            tauri::async_runtime::spawn(async move { responder.respond(proxy_fetch(&path).await) });
+        })
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
@@ -427,3 +523,4 @@ fn main() {
         .run(tauri::generate_context!())
         .expect("error while running Yoink");
 }
+

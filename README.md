@@ -15,8 +15,12 @@ Paste a link, pick where it starts and ends, and Yoink saves just that part. It'
 ## Features
 
 - **Cut before you download.** Drag the handles on the timeline, or press `I` and `O` while the video plays.
+- **Several clips from one video.** Press `A` to add the part you picked to a list, pick the next one, and download them all at once.
+- **Chapters.** They show on the timeline. Pick one to use it as your clip, or turn every chapter into its own clip.
+- **Preview for other sites too.** Twitch VODs, Dailymotion and others play right in the app, not just YouTube.
 - **Timestamps in links work.** `?t=1h2m3s` sets the start for you.
-- **Convert for editing.** One switch turns AV1 and VP9 into H.264 MP4 that DaVinci Resolve and Premiere open. It uses your GPU when it can: NVIDIA NVENC, AMD AMF, Intel Quick Sync or Apple VideoToolbox.
+- **Output for editing or posting.** H.264 MP4 that DaVinci Resolve and Premiere open, vertical 9:16 for Shorts, Reels and TikTok (with a crop frame on the preview), or a GIF. It uses your GPU when it can: NVIDIA NVENC, AMD AMF, Intel Quick Sync or Apple VideoToolbox.
+- **Skip sponsors.** With SponsorBlock on, sponsor segments are cut from whole videos and shown on the timeline for clips, where one click splits your clip around them.
 - **Audio only** in MP3, M4A, Opus, WAV or FLAC.
 - **A download queue** with progress, cancel, retry, and open or show the finished file.
 - **Updates itself.** New versions are checked on start and installed with one click.
@@ -56,3 +60,5 @@ Only download videos you have the right to save, and respect each site's terms a
 ## License
 
 [MIT](LICENSE)
+
+Includes [hls.js](https://github.com/video-dev/hls.js) (Apache-2.0) for previewing HLS streams, and [Fluent UI System Icons](https://github.com/microsoft/fluentui-system-icons) (MIT).

@@ -18,10 +18,15 @@ const defaults = {
   folder: "", tpl: "%(title)s", mode: "av", height: "best", codec: "any", container: "mp4",
   afmt: "mp3", cut: "fast", preroll: 0, embedMeta: true, embedThumb: false, embedChapters: false,
   subs: false, subLangs: "en.*,sl", autoSubs: false, cookies: "", ytdlpPath: "", ffmpegPath: "", extraArgs: "",
-  convert: false, encoder: "", convQ: "high", keepOrig: false,
+  post: "none", encoder: "", convQ: "high", keepOrig: false, crop: "center", gifW: "480", sponsor: false,
 };
 let S = { ...defaults };
-try { S = { ...defaults, ...JSON.parse(localStorage.getItem(KEY) || "{}") }; } catch {}
+try {
+  const saved = JSON.parse(localStorage.getItem(KEY) || "{}");
+  S = { ...defaults, ...saved };
+  if (saved.convert && !saved.post) S.post = "h264"; // 0.1.x had a single "Convert for editing" switch
+  delete S.convert;
+} catch {}
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} };
 
 /* ---------- time helpers ---------- */
@@ -63,6 +68,8 @@ let info = null;          // probe result
 let duration = null;      // seconds or null
 let start = null, end = null;
 let player = null, playerReady = false;
+let clips = [];           // [{ s, e, name }] parts queued up for one download
+let sponsorSegs = [];     // [[s, e]] from SponsorBlock, for the timeline
 let ytApi = null;
 
 /* ---------- toast ---------- */
@@ -97,8 +104,50 @@ async function showPlayer(videoId, at) {
     },
   });
 }
+// Sites without an embeddable player: play the stream yt-dlp found in a <video> (HLS through hls.js).
+// It behaves like the YouTube player object so the rest of the app doesn't care which one it is.
+function showVideo(pv, at) {
+  playerReady = false;
+  $("thumb").classList.add("hidden");
+  if (player) { try { player.destroy(); } catch {} player = null; }
+  $("player")?.remove();
+  const v = document.createElement("video");
+  v.id = "player"; v.playsInline = true; v.preload = "auto";
+  document.querySelector(".player-wrap").prepend(v);
+  let hls = null, failed = false;
+  const fail = () => {
+    if (failed) return; failed = true;
+    toast("This site's video can't be previewed here. You can still type the times by hand.", true);
+    showThumb();
+  };
+  if (pv.kind === "hls" && !v.canPlayType("application/vnd.apple.mpegurl")) {
+    if (!window.Hls?.isSupported()) return fail();
+    // Fetch through the app (yproxy), since most video CDNs don't allow cross-origin requests.
+    hls = new Hls({ maxBufferLength: 20, xhrSetup: (xhr, url) => xhr.open("GET", T.core.convertFileSrc(url, "yproxy"), true) });
+    hls.on(Hls.Events.ERROR, (_, d) => { if (d.fatal) fail(); });
+    hls.loadSource(pv.url); hls.attachMedia(v);
+  } else v.src = pv.url;
+  v.addEventListener("error", fail);
+  v.addEventListener("loadedmetadata", () => {
+    if (failed) return;
+    playerReady = true;
+    if (at) v.currentTime = at;
+    paintCrop();
+    if (!duration && isFinite(v.duration)) { duration = v.duration; $("durLabel").textContent = fmt(duration, false); syncTimes(); }
+  }, { once: true });
+  v.addEventListener("click", togglePlay);
+  player = {
+    getCurrentTime: () => v.currentTime,
+    seekTo: (t) => { v.currentTime = t; },
+    getPlayerState: () => (v.paused ? 2 : 1),
+    playVideo: () => v.play().catch(() => {}),
+    pauseVideo: () => v.pause(),
+    destroy: () => { hls?.destroy(); v.removeAttribute("src"); v.load(); v.remove(); },
+  };
+}
 function showThumb() {
   if (player) { try { player.destroy(); } catch {} player = null; }
+  if (!$("player")) { const d = document.createElement("div"); d.id = "player"; document.querySelector(".player-wrap").prepend(d); }
   playerReady = false;
   if (info?.thumbnail) { $("thumb").src = info.thumbnail; $("thumb").classList.remove("hidden"); }
 }
@@ -148,7 +197,10 @@ async function load(url) {
   $("useSection").checked = start != null;
   syncTimes();
 
-  if (/youtube/i.test(info.extractor || "") && info.id) showPlayer(info.id, start || 0);
+  clips = []; sponsorSegs = [];
+  renderClips(); paintChapters(); loadSponsor(); paintCrop();
+  if (isYouTube() && info.id) showPlayer(info.id, start || 0);
+  else if (info.preview?.url) showVideo(info.preview, start || 0);
   else showThumb();
   $("downloadBtn").disabled = false;
   updatePreview();
@@ -210,12 +262,46 @@ function drawTimeline() {
   $("tlStart").style.left = pct(s) + "%";
   $("tlEnd").style.left = pct(e) + "%";
   for (const id of ["tlRange", "tlStart", "tlEnd"]) $(id).classList.toggle("hidden", !on);
+  drawMarks();
 }
+// Chapter ticks, clips already in the list and sponsor segments.
+function drawMarks() {
+  const box = $("tlMarks"); box.innerHTML = "";
+  if (!duration) return;
+  const add = (cls, l, w) => { const d = document.createElement("div"); d.className = cls; d.style.left = l + "%"; if (w != null) d.style.width = w + "%"; box.append(d); };
+  for (const c of chapters()) if (c.start_time > 0) add("tl-tick", pct(c.start_time));
+  for (const c of clips) add("tl-clip", pct(c.s), pct(c.e ?? duration) - pct(c.s));
+  if (S.sponsor) for (const [a, b] of sponsorSegs) add("tl-sb", pct(a), pct(b) - pct(a));
+  paintSkipSponsor();
+}
+// The selection minus sponsor segments, as separate parts (anything under a second is dropped).
+function sponsorFree(sec) {
+  if (!S.sponsor || !sec) return null;
+  const e0 = sec.e ?? duration;
+  if (e0 == null) return null;
+  const hits = sponsorSegs.filter(([a, b]) => b > sec.s && a < e0).sort((x, y) => x[0] - y[0]);
+  if (!hits.length) return null;
+  const parts = []; let cur = sec.s;
+  for (const [a, b] of hits) { if (a - cur >= 1) parts.push({ s: round1(cur), e: round1(a) }); cur = Math.max(cur, b); }
+  if (e0 - cur >= 1) parts.push({ s: round1(cur), e: sec.e == null ? null : round1(e0) });
+  return parts;
+}
+function paintSkipSponsor() { $("skipSponsor").classList.toggle("hidden", !sponsorFree(section())); }
+$("skipSponsor").onclick = () => {
+  const sec = section(), parts = sponsorFree(sec);
+  if (!parts) return;
+  const name = selName(sec);
+  parts.forEach((p, i) => pushClip(p, name ? `${name} (${i + 1})` : ""));
+  start = null; end = null; $("useSection").checked = false;
+  syncTimes(); renderClips();
+  toast(parts.length ? `Split into ${parts.length} clip${parts.length > 1 ? "s" : ""} without the sponsor parts.` : "That part is all sponsor.");
+};
 function updateHead(t) {
   t = t ?? now();
   if (t == null) return;
   $("tlHead").style.left = pct(t) + "%";
-  $("nowLabel").textContent = "now " + fmt(t);
+  const ch = chapters().find((c) => t >= c.start_time && t < c.end_time);
+  $("nowLabel").textContent = "now " + fmt(t) + (ch?.title ? " · " + ch.title : "");
 }
 setInterval(() => {
   updateHead();
@@ -261,14 +347,15 @@ function section() {
   if (e != null && e <= s) return null;
   return { s, e };
 }
-function buildArgs() {
-  const sec = section();
+// "%" starts a yt-dlp template field, and Windows won't take these in file names.
+const safeName = (x) => String(x).replace(/[<>:"/\\|?*\x00-\x1f]/g, "").replace(/%/g, "%%").trim().slice(0, 80);
+function buildArgs(sec = section(), name = "") {
   const a = [
     "--newline", "--progress", "--no-playlist", "--no-update", "--color", "never", "--no-mtime",
     "--progress-template", "download:[PROG] %(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s",
     "-O", "after_move:[FILE] %(filepath)s",
   ];
-  const label = sec ? ` [${fileTime(sec.s)}-${sec.e != null ? fileTime(sec.e) : "end"}]` : "";
+  const label = (name ? " - " + safeName(name) : "") + (sec ? ` [${fileTime(sec.s)}-${sec.e != null ? fileTime(sec.e) : "end"}]` : "");
   a.push("-P", S.folder || ".", "-o", (S.tpl || "%(title)s") + label + ".%(ext)s");
 
   const h = $("quality").value;
@@ -280,7 +367,8 @@ function buildArgs() {
     a.push("-f", "ba/b", "-x", "--audio-format", S.afmt, "--audio-quality", "0");
   } else {
     let sort;
-    if (conv) { sort = [res]; container = "mkv"; }
+    // GIFs don't need more than 720p to start from.
+    if (conv) { sort = [S.post === "gif" && (h === "best" || +h > 720) ? "res:720" : res]; container = "mkv"; }
     else if (S.codec === "h264") { sort = ["vcodec:h264", res, "acodec:aac"]; if (container === "webm") container = "mp4"; }
     else sort = [res, container === "mp4" ? "ext:mp4:m4a" : ""];
     sort = sort.filter(Boolean).join(",");
@@ -293,6 +381,9 @@ function buildArgs() {
     a.push("--downloader-args", "ffmpeg:-stats -stats_period 1");
     if (S.cut === "exact") a.push("--force-keyframes-at-cuts");
   }
+  // yt-dlp's SponsorBlock cut works on whole-video times, so with a section it cuts the wrong part.
+  // For sections the timeline shows the segments and "Skip sponsor parts" splits around them.
+  if (S.sponsor && isYouTube() && !sec) a.push("--sponsorblock-remove", "sponsor,selfpromo,interaction");
   if (S.embedMeta) a.push("--embed-metadata");
   if (S.embedThumb && !(S.mode !== "a" && container === "webm") && S.afmt !== "wav") a.push("--embed-thumbnail");
   if (S.embedChapters && S.mode !== "a") a.push("--embed-chapters");
@@ -306,7 +397,8 @@ function buildArgs() {
   a.push("--", info?.url || $("url").value.trim());
   return { args: a, sec };
 }
-const converting = () => S.convert && S.mode !== "a";
+const converting = () => S.post !== "none" && S.mode !== "a";
+const isYouTube = () => /youtube/i.test(info?.extractor || "");
 
 /* ---------- convert for editing (ffmpeg, after the download) ---------- */
 const ENC_NAMES = { libx264: "CPU (x264)", h264_nvenc: "NVIDIA (NVENC)", h264_amf: "AMD (AMF)", h264_qsv: "Intel (Quick Sync)", h264_videotoolbox: "Apple (VideoToolbox)" };
@@ -320,16 +412,35 @@ function encArgs(enc, q) {
     default: return ["-c:v", "libx264", "-preset", "medium", "-crf", String(v), "-pix_fmt", "yuv420p"];
   }
 }
-function convertTarget(src) {
+const POST_HINT = {
+  none: "",
+  h264: "Opens in DaVinci and Premiere",
+  vertical: "For Shorts, Reels, TikTok",
+  gif: "15 fps, no sound",
+};
+function postTarget(src, post) {
   const base = src.replace(/\.[^.\\/]+$/, "");
+  if (post === "gif") return base + ".gif";
+  if (post === "vertical") return base + " (9x16).mp4";
   return /\.mp4$/i.test(src) ? base + " (H.264).mp4" : base + ".mp4";
 }
+function postArgs(job) {
+  if (job.post === "gif") {
+    return ["-map", "0:v:0", "-an", "-loop", "0", "-vf",
+      `fps=15,scale=${job.gifW}:-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4`];
+  }
+  const vf = [];
+  if (job.post === "vertical") {
+    // Cut a 9:16 window out of the frame (works for any source shape), then size it for phones.
+    const x = { left: "0", center: "(iw-ow)/2", right: "iw-ow" }[job.crop] || "(iw-ow)/2";
+    vf.push("-vf", `crop=w=min(iw\\,ih*9/16):h=min(ih\\,iw*16/9):x=${x}:y=(ih-oh)/2,scale=1080:1920:flags=lanczos,setsar=1`);
+  }
+  return ["-map", "0:v:0", "-map", "0:a:0?", ...vf, ...encArgs(job.enc, job.q), "-c:a", "aac", "-b:a", "320k", "-movflags", "+faststart"];
+}
 async function startConvert(job) {
-  job.phase = "convert"; job.src = job.file; job.out = convertTarget(job.file);
-  job.pct = 0; job.status = "Converting for editing…"; updateJob(job);
-  const args = ["-hide_banner", "-y", "-nostats", "-progress", "pipe:1", "-i", job.src,
-    "-map", "0:v:0", "-map", "0:a:0?", ...encArgs(job.enc, job.q),
-    "-c:a", "aac", "-b:a", "320k", "-movflags", "+faststart", job.out];
+  job.phase = "convert"; job.src = job.file; job.out = postTarget(job.file, job.post);
+  job.pct = 0; job.status = { gif: "Making GIF…", vertical: "Cropping to 9:16…" }[job.post] || "Converting for editing…"; updateJob(job);
+  const args = ["-hide_banner", "-y", "-nostats", "-progress", "pipe:1", "-i", job.src, ...postArgs(job), job.out];
   job.log.push("ffmpeg " + args.join(" "));
   try { await invoke("start_convert", { id: job.id, ffmpeg: S.ffmpegPath || null, args }); }
   catch (e) { job.state = "failed"; job.err = String(e); updateJob(job); }
@@ -345,11 +456,129 @@ async function loadEncoders() {
   sel.value = S.encoder;
 }
 function paintConvert() {
-  const conv = converting();
+  const conv = converting(), p = S.post;
   $("editOpts").classList.toggle("hidden", S.mode === "a");
-  $("convOpts").classList.toggle("hidden", !S.convert);
+  $("convOpts").classList.toggle("hidden", p === "none");
+  $("cropRow").classList.toggle("hidden", p !== "vertical");
+  $("gifRow").classList.toggle("hidden", p !== "gif");
+  $("encRow").classList.toggle("hidden", p === "gif");
+  $("convQRow").classList.toggle("hidden", p === "gif");
+  $("postHint").textContent = POST_HINT[p] || "";
+  paintCrop();
   $("codecRow").classList.toggle("hidden", conv);
   $("containerRow").classList.toggle("hidden", conv);
+}
+
+// Show the 9:16 window on the preview so you can see what stays in the frame.
+// Placed over the picture itself, not the player box, since the video can be letterboxed.
+function paintCrop() {
+  const box = $("cropBox");
+  const on = info && S.mode !== "a" && S.post === "vertical";
+  box.classList.toggle("hidden", !on);
+  if (!on) return;
+  const wrap = document.querySelector(".player-wrap"), W = wrap.clientWidth, H = wrap.clientHeight;
+  const v = $("player");
+  const ar = v?.videoWidth ? v.videoWidth / v.videoHeight : 16 / 9;
+  const cw = Math.min(W, H * ar), ch = Math.min(H, W / ar);
+  const bw = Math.min(cw, (ch * 9) / 16);
+  const x0 = (W - cw) / 2;
+  const x = x0 + { left: 0, center: (cw - bw) / 2, right: cw - bw }[S.crop ?? "center"];
+  Object.assign(box.style, { left: x + "px", top: (H - ch) / 2 + "px", width: bw + "px", height: ch + "px" });
+}
+new ResizeObserver(() => paintCrop()).observe(document.querySelector(".player-wrap"));
+
+/* ---------- chapters ---------- */
+const chapters = () => (info?.chapters || []).filter((c) => c.end_time > c.start_time);
+function paintChapters() {
+  const ch = chapters(), sel = $("chapterSel");
+  sel.classList.toggle("hidden", !ch.length);
+  sel.innerHTML = "";
+  sel.append(new Option(`Chapters (${ch.length})…`, ""));
+  ch.forEach((c, i) => sel.append(new Option(`${fmt(c.start_time, false)}  ${c.title || "Chapter " + (i + 1)}`, String(i))));
+  if (ch.length > 1) sel.append(new Option(`Every chapter as its own clip`, "all"));
+  sel.value = "";
+}
+$("chapterSel").addEventListener("change", () => {
+  const v = $("chapterSel").value, ch = chapters();
+  $("chapterSel").value = "";
+  if (v === "all") {
+    for (const c of ch) pushClip({ s: round1(c.start_time), e: round1(c.end_time) }, c.title || "");
+    renderClips(); toast(`Added ${ch.length} chapters as clips.`);
+  } else if (v !== "") {
+    const c = ch[+v];
+    start = round1(c.start_time); end = round1(c.end_time); $("useSection").checked = true;
+    syncTimes(); seek(start);
+    $("chapterSel").dataset.name = c.title || "";
+  }
+});
+
+/* ---------- clip list ---------- */
+const sameClip = (a, b) => a.s === b.s && (a.e ?? null) === (b.e ?? null);
+function pushClip(sec, name) {
+  if (clips.some((c) => sameClip(c, sec))) return false;
+  clips.push({ s: sec.s, e: sec.e ?? null, name: name || "" });
+  clips.sort((a, b) => a.s - b.s);
+  return true;
+}
+// Name of the chapter the selection was picked from, if it still matches.
+function selName(sec) {
+  const n = $("chapterSel").dataset.name;
+  return n && chapters().some((c) => round1(c.start_time) === sec.s && round1(c.end_time) === sec.e) ? n : "";
+}
+function addClip() {
+  const sec = section();
+  if (!sec) return toast("Set a start or an end first.", true);
+  if (!pushClip(sec, selName(sec))) return toast("That part is already in the list.");
+  start = null; end = null; $("useSection").checked = false;
+  syncTimes(); renderClips();
+}
+function renderClips() {
+  const list = $("clipList");
+  list.classList.toggle("hidden", !clips.length);
+  list.innerHTML = "";
+  clips.forEach((c, i) => {
+    const row = document.createElement("div"); row.className = "clip";
+    const len = (c.e ?? duration ?? 0) - c.s;
+    row.innerHTML = `<span class="n"></span><span class="mono"></span><span class="mono muted"></span><span class="ct"></span>
+      <span class="acts"><button class="subtle icon" title="Play from here">${icon("play")}</button><button class="subtle icon" title="Edit: put it back on the timeline">${icon("cut")}</button><button class="subtle icon" title="Remove">${icon("delete")}</button></span>`;
+    const [n, t, l, ct] = row.children;
+    n.textContent = i + 1;
+    t.textContent = `${fmt(c.s)} → ${c.e != null ? fmt(c.e) : "end"}`;
+    l.textContent = len > 0 ? fmt(len) : "";
+    ct.textContent = c.name; ct.title = c.name;
+    const [play, edit, del] = row.querySelectorAll("button");
+    play.onclick = () => { seek(c.s); player?.playVideo?.(); };
+    edit.onclick = () => { clips.splice(i, 1); start = c.s; end = c.e; $("useSection").checked = true; syncTimes(); renderClips(); seek(c.s); };
+    del.onclick = () => { clips.splice(i, 1); renderClips(); };
+    list.append(row);
+  });
+  const total = clips.reduce((a, c) => a + Math.max(0, (c.e ?? duration ?? 0) - c.s), 0);
+  $("clipsInfo").textContent = clips.length ? `${clips.length} clip${clips.length > 1 ? "s" : ""} · ${fmt(total)} in total` : "";
+  drawMarks(); paintDownloadBtn(); updatePreview();
+}
+// What a press of Download will fetch: every clip in the list plus the current selection.
+function pending() {
+  const out = clips.map((c) => ({ sec: { s: c.s, e: c.e }, name: c.name }));
+  const sec = section();
+  if (sec && !clips.some((c) => sameClip(c, sec))) out.push({ sec, name: selName(sec) });
+  return out.length ? out : [{ sec: null, name: "" }];
+}
+function paintDownloadBtn() {
+  const n = info ? pending().filter((p) => p.sec).length : 0;
+  $("downloadBtn").innerHTML = `${icon("download")}` + (n > 1 ? `Download ${n} clips` : "Download");
+}
+
+/* ---------- SponsorBlock (only asked when the switch is on) ---------- */
+async function loadSponsor() {
+  sponsorSegs = [];
+  if (!S.sponsor || !isYouTube() || !info?.id) return drawMarks();
+  const id = info.id;
+  try {
+    const cats = encodeURIComponent(JSON.stringify(["sponsor", "selfpromo", "interaction"]));
+    const r = await fetch(`https://sponsor.ajay.app/api/skipSegments?videoID=${encodeURIComponent(id)}&categories=${cats}`);
+    if (r.ok && info?.id === id) sponsorSegs = (await r.json()).map((x) => x.segment);
+  } catch {}
+  drawMarks();
 }
 
 function h264Cap() {
@@ -371,7 +600,9 @@ function updatePreview() {
   updateCodecWarn();
   if (!info) { $("cmdPreview").textContent = ""; return; }
   const q = (x) => (/[\s"&|<>^%]/.test(x) ? `"${x.replace(/"/g, '\\"')}"` : x);
-  $("cmdPreview").textContent = "yt-dlp " + buildArgs().args.map(q).join(" ");
+  const first = pending()[0];
+  $("cmdPreview").textContent = "yt-dlp " + buildArgs(first.sec, first.name).args.map(q).join(" ");
+  paintDownloadBtn();
 }
 
 /* ---------- jobs ---------- */
@@ -381,23 +612,39 @@ function describe(sec) {
   const q = $("quality").selectedOptions[0]?.textContent.replace(/ \(.*\)$/, "") || "";
   const what = S.mode === "a" ? S.afmt.toUpperCase() : `${q} ${S.mode === "v" ? "video only" : ""} ${S.codec === "h264" && !converting() ? "H.264" : ""}`;
   const part = sec ? `${fmt(sec.s)} → ${sec.e != null ? fmt(sec.e) : "end"} (${S.cut})` : "whole video";
-  return `${what.replace(/\s+/g, " ").trim()} · ${part}` + (converting() ? ` · → H.264 (${ENC_NAMES[S.encoder] || "CPU"})` : "");
+  const post = !converting() ? "" : S.post === "gif" ? " · → GIF" : ` · → ${S.post === "vertical" ? "9:16" : "H.264"} (${ENC_NAMES[S.encoder] || "CPU"})`;
+  return `${what.replace(/\s+/g, " ").trim()} · ${part}` + post;
 }
+const MAX_RUNNING = 2; // more than this mostly fights over the same bandwidth
 async function startDownload() {
   if (!info) return;
   if ($("useSection").checked && start != null && end != null && end <= start) { toast("End must be after start.", true); return; }
   if (!S.folder) { toast("Pick a folder to save to.", true); return; }
-  const { args, sec } = buildArgs();
-  const id = nextId++;
-  const clipLen = sec ? (sec.e ?? duration ?? 0) - sec.s : duration;
-  const job = { id, args, title: info.title, thumb: info.thumbnail, desc: describe(sec), clipLen, log: [], state: "running", file: null, err: null,
-    convert: converting(), enc: S.encoder || "libx264", q: S.convQ, keepOrig: S.keepOrig, phase: "download" };
-  jobs.set(id, job);
-  renderJob(job);
-  try {
-    await invoke("start_download", { id, ytdlp: S.ytdlpPath || null, args });
-  } catch (e) {
-    job.state = "failed"; job.err = String(e); updateJob(job);
+  const list = pending();
+  for (const { sec, name } of list) {
+    const { args } = buildArgs(sec, name);
+    const id = nextId++;
+    const clipLen = sec ? (sec.e ?? duration ?? 0) - sec.s : duration;
+    const job = { id, args, title: (name ? name + " · " : "") + info.title, thumb: info.thumbnail, desc: describe(sec), clipLen, log: [], state: "queued", file: null, err: null,
+      post: converting() ? S.post : "none", enc: S.encoder || "libx264", q: S.convQ, crop: S.crop, gifW: S.gifW, keepOrig: S.keepOrig, phase: "download" };
+    jobs.set(id, job);
+    renderJob(job); updateJob(job);
+  }
+  if (list.length > 1) {
+    toast(`${list.length} clips added to Downloads.`);
+    clips = []; start = null; end = null; $("useSection").checked = false; syncTimes(); renderClips();
+  }
+  runQueue();
+}
+function runQueue() {
+  let running = [...jobs.values()].filter((j) => j.state === "running").length;
+  for (const job of [...jobs.values()].sort((a, b) => a.id - b.id)) {
+    if (running >= MAX_RUNNING) break;
+    if (job.state !== "queued") continue;
+    running++;
+    job.state = "running"; job.status = null; job.pct = null; updateJob(job);
+    invoke("start_download", { id: job.id, ytdlp: S.ytdlpPath || null, args: job.args })
+      .catch((e) => { job.state = "failed"; job.err = String(e); updateJob(job); runQueue(); });
   }
 }
 function renderJob(job) {
@@ -411,12 +658,15 @@ function renderJob(job) {
   if (job.thumb) el.querySelector("img").src = job.thumb;
   el.querySelector(".jt").textContent = job.title;
   el.querySelector(".desc").textContent = job.desc;
-  el.querySelector(".cancel").onclick = () => { job.cancelled = true; invoke("cancel_download", { id: job.id }); };
+  el.querySelector(".cancel").onclick = () => {
+    if (job.state === "queued") { job.state = "cancelled"; updateJob(job); return; }
+    job.cancelled = true; invoke("cancel_download", { id: job.id });
+  };
   el.querySelector(".show").onclick = () => invoke("reveal", { path: job.file || S.folder });
   el.querySelector(".open").onclick = () => job.file && invoke("open_file", { path: job.file });
-  el.querySelector(".retry").onclick = async () => {
-    job.state = "running"; job.err = null; job.cancelled = false; job.log = []; job.pct = null; job.phase = "download"; job.status = null; updateJob(job);
-    try { await invoke("start_download", { id: job.id, ytdlp: S.ytdlpPath || null, args: job.args }); } catch (e) { job.state = "failed"; job.err = String(e); updateJob(job); }
+  el.querySelector(".retry").onclick = () => {
+    job.state = "queued"; job.err = null; job.cancelled = false; job.log = []; job.pct = null; job.phase = "download"; job.status = null; job.file = null; updateJob(job);
+    runQueue();
   };
   el.querySelector(".logb").onclick = () => { const l = el.querySelector(".log"); l.classList.toggle("hidden"); l.textContent = job.log.join("\n"); l.scrollTop = l.scrollHeight; };
   $("jobs").prepend(el);
@@ -429,13 +679,13 @@ function updateJob(job) {
   const bar = el.querySelector(".bar");
   bar.classList.toggle("indet", job.state === "running" && job.pct == null);
   if (job.pct != null && job.state === "running") bar.firstElementChild.style.width = job.pct.toFixed(1) + "%";
-  let status = job.status || "Starting…";
+  let status = job.state === "queued" ? "Waiting for a free slot…" : job.status || "Starting…";
   if (job.state === "done") status = "Done · " + (job.file || "");
   if (job.state === "failed") status = "Failed · " + (job.err || "see log");
   if (job.state === "cancelled") status = "Cancelled";
   el.querySelector(".status").textContent = status;
   el.querySelector(".status").title = status;
-  el.querySelector(".cancel").classList.toggle("hidden", job.state !== "running");
+  el.querySelector(".cancel").classList.toggle("hidden", job.state !== "running" && job.state !== "queued");
   el.querySelector(".show").classList.toggle("hidden", job.state !== "done");
   el.querySelector(".open").classList.toggle("hidden", job.state !== "done");
   el.querySelector(".retry").classList.toggle("hidden", job.state === "running" || job.state === "done");
@@ -477,7 +727,7 @@ T.event.listen("job-log", ({ payload: { id, line } }) => {
 });
 T.event.listen("job-done", async ({ payload: { id, code } }) => {
   const job = jobs.get(id); if (!job) return;
-  if (!job.cancelled && code === 0 && job.convert && job.phase === "download" && job.file) { startConvert(job); return; }
+  if (!job.cancelled && code === 0 && job.post !== "none" && job.phase === "download" && job.file) { startConvert(job); return; }
   if (!job.cancelled && code === 0 && job.phase === "convert") {
     if (!job.keepOrig && job.src !== job.out) { try { await invoke("delete_file", { path: job.src }); } catch {} }
     job.file = job.out;
@@ -488,6 +738,7 @@ T.event.listen("job-done", async ({ payload: { id, code } }) => {
   updateJob(job);
   if (job.state === "done") toast("Finished: " + job.title);
   if (job.state === "failed") toast("Download failed: " + job.err, true);
+  runQueue();
 });
 
 /* ---------- wiring ---------- */
@@ -540,6 +791,7 @@ document.addEventListener("keydown", (e) => {
   else if (e.key === "ArrowRight" && t != null) { e.preventDefault(); seek(t + (e.shiftKey ? 10 : 1)); }
   else if (e.key.toLowerCase() === "i" && t != null) setStart(t);
   else if (e.key.toLowerCase() === "o" && t != null) setEnd(t);
+  else if (e.key.toLowerCase() === "a" && !e.ctrlKey && !e.metaKey) addClip();
 });
 
 // segmented controls
@@ -552,19 +804,22 @@ function seg(id, key, attr, after) {
 const modeChanged = () => { $("videoOpts").classList.toggle("hidden", S.mode === "a"); $("audioOpts").classList.toggle("hidden", S.mode !== "a"); paintConvert(); };
 seg("modeSeg", "mode", "mode", modeChanged); modeChanged();
 seg("cutSeg", "cut", "cut");
+seg("cropSeg", "crop", "crop", paintCrop);
+$("addClip").onclick = addClip;
 
 // plain inputs bound to settings
 const bind = { codec: "codec", container: "container", afmt: "afmt", preroll: "preroll", folder: "folder", tpl: "tpl",
   subLangs: "subLangs", cookies: "cookies", ytdlpPath: "ytdlpPath", ffmpegPath: "ffmpegPath", extraArgs: "extraArgs",
-  encoder: "encoder", convQ: "convQ" };
+  encoder: "encoder", convQ: "convQ", post: "post", gifW: "gifW" };
 for (const [id, key] of Object.entries(bind)) {
   $(id).value = S[key];
   $(id).addEventListener("input", () => { S[key] = $(id).value; save(); updatePreview(); });
 }
-for (const key of ["embedMeta", "embedThumb", "embedChapters", "subs", "autoSubs", "convert", "keepOrig"]) {
+for (const key of ["embedMeta", "embedThumb", "embedChapters", "subs", "autoSubs", "keepOrig", "sponsor"]) {
   $(key).checked = !!S[key];
-  $(key).addEventListener("change", () => { S[key] = $(key).checked; save(); paintConvert(); updatePreview(); });
+  $(key).addEventListener("change", () => { S[key] = $(key).checked; save(); paintConvert(); updatePreview(); if (key === "sponsor") loadSponsor(); });
 }
+$("post").addEventListener("change", paintConvert);
 paintConvert();
 $("quality").addEventListener("change", () => { S.height = $("quality").value; save(); updatePreview(); });
 $("preroll").addEventListener("change", () => {
@@ -636,7 +891,7 @@ async function checkUpdate(manual) {
 $("updLater").onclick = () => $("updateBar").classList.add("hidden");
 $("updNow").onclick = async () => {
   if (!pendingUpdate) return;
-  if ([...jobs.values()].some((j) => j.state === "running")) { toast("Wait for your downloads to finish first.", true); return; }
+  if ([...jobs.values()].some((j) => j.state === "running" || j.state === "queued")) { toast("Wait for your downloads to finish first.", true); return; }
   const b = $("updNow"); b.disabled = true; $("updLater").disabled = true;
   let total = 0, got = 0;
   try {

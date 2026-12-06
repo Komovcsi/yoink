@@ -294,3 +294,25 @@ dialog::backdrop { background: rgba(0, 0, 0, .3); }
 .updatebar > .ico { font-size: 20px; color: var(--accent-ink); }
 .updatebar #updMsg { font-size: 12px; }
 .appver { justify-content: space-between; margin-top: 12px; font-size: 12px; }
+
+/* ---------- clips, chapters, crop ---------- */
+.row > label small { display: block; font-size: 12px; line-height: 16px; color: var(--text2); margin-top: 2px; font-weight: 400; }
+#convOpts > .row { border-top: 1px solid var(--divider); }
+.tl-tick { position: absolute; top: 11px; width: 2px; height: 6px; margin-left: -1px; background: var(--base); z-index: 1; pointer-events: none; }
+.tl-clip { position: absolute; top: 9px; height: 10px; border-radius: 3px; background: var(--clip); opacity: .4; pointer-events: none; }
+.tl-sb { position: absolute; top: 12px; height: 4px; background: #00d400; z-index: 1; pointer-events: none; }
+.clipbar { display: flex; align-items: center; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+.clipbar select { width: auto; max-width: 320px; }
+.clipbar #clipsInfo { font-size: 12px; }
+.cliplist { margin-top: 8px; background: var(--card); border: 1px solid var(--card-stroke); border-radius: 8px; }
+.clip { display: grid; grid-template-columns: 22px auto auto 1fr auto; gap: 12px; align-items: center; padding: 4px 6px 4px 12px; font-size: 13px; min-height: 40px; }
+.clip + .clip { border-top: 1px solid var(--divider); }
+.clip .n { width: 22px; height: 22px; border-radius: 6px; background: var(--clip); color: #fff; display: grid; place-items: center; font-size: 12px; font-weight: 600; }
+.clip .ct { color: var(--text2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.clip .acts { display: flex; gap: 2px; }
+.clip button { min-height: 28px; }
+.cropbox { position: absolute; box-sizing: border-box; border: 2px solid var(--clip); pointer-events: none; z-index: 2; }
+.cropbox::before, .cropbox::after { content: ""; position: absolute; top: -2px; bottom: -2px; width: 100vw; background: rgba(0, 0, 0, .55); }
+.cropbox::before { right: calc(100% + 2px); }
+.cropbox::after { left: calc(100% + 2px); }
+.player-wrap video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }

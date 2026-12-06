@@ -1,6 +1,6 @@
 [package]
 name = "yoink"
-version = "0.1.2"
+version = "0.1.3"
 edition = "2021"
 
 [build-dependencies]
@@ -14,6 +14,9 @@ serde_json = "1"
 tokio = { version = "1", features = ["process", "io-util", "macros"] }
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
+# Same reqwest/rustls the updater already uses: fetches preview streams that lack CORS headers.
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
 
 [profile.release]
 strip = true

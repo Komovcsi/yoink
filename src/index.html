@@ -38,10 +38,11 @@
           <span id="liveBadge" class="badge hidden"></span>
         </div>
 
-        <div class="player-wrap"><div id="player"></div><img id="thumb" class="hidden" alt="" /></div>
+        <div class="player-wrap"><div id="player"></div><img id="thumb" class="hidden" alt="" /><div id="cropBox" class="cropbox hidden"></div></div>
 
         <div class="timeline" id="timeline" title="Click to seek. Drag the handles to change start and end.">
           <div class="tl-track"></div>
+          <div id="tlMarks"></div>
           <div class="tl-range" id="tlRange"></div>
           <div class="tl-handle" id="tlStart"></div>
           <div class="tl-handle end" id="tlEnd"></div>
@@ -93,7 +94,14 @@
             </div>
           </div>
         </div>
-        <p class="hint muted"><kbd>Space</kbd> play · <kbd>←</kbd> <kbd>→</kbd> 1 s · <kbd>Shift</kbd> + arrows 10 s · <kbd>I</kbd> set start · <kbd>O</kbd> set end</p>
+        <div class="clipbar">
+          <button id="addClip" title="Add the selected part to the list, then pick the next one  [A]"><i data-i="add"></i>Add clip</button>
+          <select id="chapterSel" class="hidden" title="Use a chapter as the selection"></select>
+          <button id="skipSponsor" class="hidden" title="Turn the selection into clips that leave out the sponsor parts">Skip sponsor parts</button>
+          <span id="clipsInfo" class="muted"></span>
+        </div>
+        <div id="clipList" class="cliplist hidden"></div>
+        <p class="hint muted"><kbd>Space</kbd> play · <kbd>←</kbd> <kbd>→</kbd> 1 s · <kbd>Shift</kbd> + arrows 10 s · <kbd>I</kbd> set start · <kbd>O</kbd> set end · <kbd>A</kbd> add clip</p>
       </div>
     </section>
 
@@ -132,10 +140,23 @@
         <div id="editOpts">
           <div class="group-title">Editing</div>
           <div class="group">
-            <label class="toggle row"><span>Convert for editing<small>H.264 MP4 that DaVinci Resolve and Premiere open</small></span><input type="checkbox" id="convert" /></label>
+            <div class="row"><label for="post">Output<small id="postHint"></small></label>
+              <select id="post">
+                <option value="none">As downloaded</option>
+                <option value="h264">H.264 MP4 for editing</option>
+                <option value="vertical">Vertical 9:16 MP4</option>
+                <option value="gif">GIF</option>
+              </select>
+            </div>
             <div id="convOpts">
-              <div class="row"><label for="encoder">Encoder</label><select id="encoder"><option value="libx264">CPU (x264)</option></select></div>
-              <div class="row"><label for="convQ">Quality</label>
+              <div class="row" id="cropRow"><label>Crop</label>
+                <div class="seg" id="cropSeg"><button data-crop="left">Left</button><button data-crop="center">Center</button><button data-crop="right">Right</button></div>
+              </div>
+              <div class="row" id="gifRow"><label for="gifW">Size</label>
+                <select id="gifW"><option value="320">320 px wide</option><option value="480">480 px wide</option><option value="720">720 px wide</option></select>
+              </div>
+              <div class="row" id="encRow"><label for="encoder">Encoder</label><select id="encoder"><option value="libx264">CPU (x264)</option></select></div>
+              <div class="row" id="convQRow"><label for="convQ">Quality</label>
                 <select id="convQ"><option value="max">Near lossless</option><option value="high">High</option><option value="small">Smaller file</option></select>
               </div>
               <label class="toggle row"><span>Keep the original file</span><input type="checkbox" id="keepOrig" /></label>
@@ -168,6 +189,7 @@
 
         <details class="group expander">
           <summary><span>More options</span><i data-i="down" class="chev"></i></summary>
+          <label class="toggle row"><span>Skip sponsor segments<small>YouTube only, from SponsorBlock: sponsors, self-promo and "subscribe" reminders. Cut from whole videos; shown in green on the timeline for clips.</small></span><input type="checkbox" id="sponsor" /></label>
           <label class="toggle row"><span>Embed title and metadata</span><input type="checkbox" id="embedMeta" checked /></label>
           <label class="toggle row"><span>Embed thumbnail</span><input type="checkbox" id="embedThumb" /></label>
           <label class="toggle row"><span>Embed chapters</span><input type="checkbox" id="embedChapters" /></label>
@@ -222,6 +244,7 @@
   </div>
 
   <div id="toast" class="toast"></div>
+  <script src="vendor/hls.light.min.js"></script>
   <script src="icons.js"></script>
   <script src="main.js"></script>
 </body>
