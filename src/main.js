@@ -697,6 +697,28 @@ async function startDownload() {
   }
   runQueue();
 }
+/* ---------- save frame: the picture under the playhead, full size ---------- */
+function saveFrame() {
+  if (!info || info.playlist) return;
+  const at = now();
+  if (at == null) return toast("This preview can't show frames. Play the video first, or use a site with a preview.", true);
+  if (!S.folder) return toast("Pick a folder to save to.", true);
+  const sep = S.folder.includes("\\") ? "\\" : "/";
+  const name = safeName(info.title || "frame").replace(/%%/g, "%") || "frame";
+  const out = S.folder.replace(/[\\/]+$/, "") + sep + `${name} [${fileTime(at)}].png`;
+  const job = { id: nextId++, kind: "frame", phase: "frame", at, out, url: info.url, title: info.title, thumb: info.thumbnail,
+    desc: `Frame at ${fmt(at)} · PNG`, log: [], state: "running", file: null, err: null, post: "none" };
+  jobs.set(job.id, job);
+  renderJob(job);
+  runFrame(job);
+}
+function runFrame(job) {
+  job.state = "running"; job.status = "Saving frame…"; job.pct = null; updateJob(job);
+  invoke("grab_frame", { id: job.id, url: job.url, at: job.at, out: job.out, ytdlp: S.ytdlpPath || null, ffmpeg: S.ffmpegPath || null, extra: cookieArgs() })
+    .catch((e) => { job.state = "failed"; job.err = String(e); updateJob(job); toast("Download failed: " + job.err, true); });
+}
+$("saveFrame").onclick = saveFrame;
+
 function runQueue() {
   let running = [...jobs.values()].filter((j) => j.state === "running").length;
   for (const job of [...jobs.values()].sort((a, b) => a.id - b.id)) {
@@ -727,6 +749,7 @@ function renderJob(job) {
   el.querySelector(".show").onclick = () => invoke("reveal", { path: job.file || S.folder });
   el.querySelector(".open").onclick = () => job.file && invoke("open_file", { path: job.file });
   el.querySelector(".retry").onclick = () => {
+    if (job.kind === "frame") { job.err = null; job.log = []; return runFrame(job); }
     job.state = "queued"; job.err = null; job.cancelled = false; job.log = []; job.pct = null; job.phase = "download"; job.status = null; job.file = null; updateJob(job);
     runQueue();
   };
@@ -760,6 +783,7 @@ T.event.listen("job-log", ({ payload: { id, line } }) => {
   const job = jobs.get(id); if (!job) return;
   job.log.push(line); if (job.log.length > 400) job.log.splice(0, job.log.length - 400);
   let m;
+  if (job.phase === "frame") { if (line.trim()) { job.err = line.trim(); updateJob(job); } return; }
   if (job.phase === "convert") {
     if ((m = line.match(/^out_time_us=(\d+)/)) && job.clipLen > 0) job.pct = Math.min(100, (100 * (+m[1] / 1e6)) / job.clipLen);
     else if ((m = line.match(/^speed=\s*([\d.]+x)/))) job.speed = m[1];
@@ -795,9 +819,10 @@ T.event.listen("job-done", async ({ payload: { id, code } }) => {
     if (!job.keepOrig && job.src !== job.out) { try { await invoke("delete_file", { path: job.src }); } catch {} }
     job.file = job.out;
   }
+  if (!job.cancelled && code === 0 && job.phase === "frame") job.file = job.out;
   if (job.cancelled) job.state = "cancelled";
   else if (code === 0) job.state = "done";
-  else { job.state = "failed"; job.err = job.err || `${job.phase === "convert" ? "ffmpeg" : "yt-dlp"} exited with code ${code}`; }
+  else { job.state = "failed"; job.err = job.err || `${job.phase === "download" ? "yt-dlp" : "ffmpeg"} exited with code ${code}`; }
   updateJob(job);
   if (job.state === "done") { toast("Finished: " + job.title); remember(job); }
   if (job.state === "failed") toast("Download failed: " + job.err, true);
@@ -913,6 +938,7 @@ document.addEventListener("keydown", (e) => {
   else if (e.key.toLowerCase() === "i" && t != null) setStart(t);
   else if (e.key.toLowerCase() === "o" && t != null) setEnd(t);
   else if (e.key.toLowerCase() === "a" && !e.ctrlKey && !e.metaKey) addClip();
+  else if (e.key.toLowerCase() === "s" && !e.ctrlKey && !e.metaKey) saveFrame();
 });
 
 // segmented controls

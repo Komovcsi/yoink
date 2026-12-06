@@ -16,6 +16,7 @@ Paste a link, pick where it starts and ends, and Yoink saves just that part. It'
 
 - **Cut before you download.** Drag the handles on the timeline, or press `I` and `O` while the video plays.
 - **Several clips from one video.** Press `A` to add the part you picked to a list, pick the next one, and download them all at once.
+- **Save a frame.** Press `S` (or click **Save frame**) to save the picture you see as a full-size PNG, in the video's best resolution. Handy for thumbnails.
 - **Chapters.** They show on the timeline. Pick one to use it as your clip, or turn every chapter into its own clip.
 - **Preview for other sites too.** Twitch VODs, Dailymotion and others play right in the app, not just YouTube.
 - **Timestamps in links work.** `?t=1h2m3s` sets the start for you.

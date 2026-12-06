@@ -42,6 +42,12 @@ const SL = {
   "set start ·": "začetek ·",
   "set end ·": "konec ·",
   "add clip": "dodaj izsek",
+  "add clip ·": "dodaj izsek ·",
+  "save frame": "shrani kader",
+  "Save frame": "Shrani kader",
+  "Save the frame you see as a full-size PNG  [S]": "Shrani kader, ki ga vidiš, kot PNG v polni velikosti  [S]",
+  "Saving frame…": "Shranjujem kader…",
+  "This preview can't show frames. Play the video first, or use a site with a preview.": "Ta predogled ne kaže kadrov. Najprej predvajaj video ali uporabi stran s predogledom.",
   "Audio": "Zvok",
   "No sound": "Brez zvoka",
   "Quality": "Kakovost",
@@ -226,7 +232,7 @@ const SL_PATTERNS = [
 ];
 
 // Pieces inside composed lines like "1080p · 0:12 → end (fast) · → GIF".
-const SL_PARTS = [["whole video", "cel video"], ["video only", "samo video"], ["(fast)", "(hitro)"], ["(exact)", "(natančno)"], ["→ end", "→ konec"], ["Best ", "Najboljša "]];
+const SL_PARTS = [["whole video", "cel video"], ["video only", "samo video"], ["(fast)", "(hitro)"], ["(exact)", "(natančno)"], ["→ end", "→ konec"], ["Best ", "Najboljša "], ["Frame at ", "Kader pri "]];
 
 function t(s) {
   if (LANG !== "sl" || s == null) return s;

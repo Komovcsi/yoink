@@ -2,6 +2,11 @@
 
 Downloads are on the [releases page](https://github.com/Komovcsi/yoink/releases/latest). Yoink checks for updates when it starts and installs them with one click.
 
+## 0.1.5
+
+- **Save a frame.** Press **S** (or click **Save frame** under the player) to save the picture you're looking at as a PNG. It's taken from the best version of the video, so a 4K video gives you a 4K picture, not a copy of the small preview. Handy for thumbnails and stills.
+- **Tidier downloads page.** Each release now lists only the files you install. The update files live elsewhere.
+
 ## 0.1.4
 
 - **Playlists.** Paste a playlist link and pick the videos you want, or select all. Each video has a **Cut** button that opens it for trimming. When a YouTube link has `&list=` in it, you can open the whole playlist.

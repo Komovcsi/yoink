@@ -283,6 +283,39 @@ async fn start_convert(app: AppHandle, jobs: State<'_, Jobs>, id: u32, ffmpeg: O
     spawn_job(app, &jobs, id, &bin(&ffmpeg, "ffmpeg"), &args)
 }
 
+/// Save the frame at `at` seconds as a picture, at the video's full size.
+/// yt-dlp finds the best video stream and the headers it needs; ffmpeg reads just that one frame.
+#[tauri::command]
+async fn grab_frame(
+    app: AppHandle, jobs: State<'_, Jobs>, id: u32, url: String, at: f64, out: String,
+    ytdlp: Option<String>, ffmpeg: Option<String>, extra: Vec<String>,
+) -> Result<(), String> {
+    let o = cmd(&bin(&ytdlp, "yt-dlp"))
+        .args(["-j", "--no-playlist", "--no-warnings", "-f", "bv*/b", "-S", "res,proto"])
+        .args(&extra)
+        .arg("--")
+        .arg(&url)
+        .output()
+        .await
+        .map_err(|e| format!("Could not start yt-dlp ({e})"))?;
+    if !o.status.success() {
+        let err = String::from_utf8_lossy(&o.stderr);
+        return Err(err.lines().last().unwrap_or("yt-dlp failed").trim().to_string());
+    }
+    let v: Value = serde_json::from_slice(&o.stdout).map_err(|e| e.to_string())?;
+    let src = v["url"].as_str().ok_or("This site doesn't give a direct video stream.")?;
+    let headers: String = v["http_headers"]
+        .as_object()
+        .map(|h| h.iter().filter_map(|(k, v)| Some(format!("{k}: {}\r\n", v.as_str()?))).collect())
+        .unwrap_or_default();
+    let mut args: Vec<String> = vec!["-hide_banner".into(), "-y".into(), "-loglevel".into(), "error".into()];
+    if !headers.is_empty() {
+        args.extend(["-headers".into(), headers]);
+    }
+    args.extend(["-ss".into(), format!("{at:.3}"), "-i".into(), src.into(), "-frames:v".into(), "1".into(), "-update".into(), "1".into(), out]);
+    spawn_job(app, &jobs, id, &bin(&ffmpeg, "ffmpeg"), &args)
+}
+
 /// H.264 encoders that actually work on this machine. Hardware ones are listed by ffmpeg
 /// even without the GPU, so each one encodes a tiny test clip first.
 #[tauri::command]
@@ -553,7 +586,7 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .manage(Jobs::default())
         .invoke_handler(tauri::generate_handler![
-            probe,
+            probe, grab_frame,
             start_download,
             cancel_download,
             reveal,
